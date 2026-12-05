@@ -26,6 +26,28 @@ _STREAM_ALLOC_FRAMES = 262144
 _STREAM_PULL_FRAMES = 4096
 OUT_RATES = (8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000)
 OUT_BITS = (8, 16, 32)
+# User picks a layout. The number is the channel ceiling. 11.1.4+ does not downmix.
+NO_DEVICE = "__none__"
+OUT_LAYOUTS = (
+    ("1.0", 1),
+    ("2.0", 2),
+    ("2.1", 3),
+    ("3.0", 3),
+    ("3.1", 4),
+    ("4.0", 4),
+    ("4.1", 5),
+    ("5.1", 6),
+    ("5.2", 7),
+    ("7.2", 9),
+    ("7.1", 8),
+    ("5.1.2", 8),
+    ("5.1.4", 10),
+    ("7.1.2", 10),
+    ("7.1.4", 12),
+    ("9.1.6", 16),
+    ("11.1.4+", 32),
+)
+OUT_LAYOUT_MAP = dict(OUT_LAYOUTS)
 
 try:
     import miniaudio
@@ -229,7 +251,7 @@ def list_output_devices():
         return results
     friendly = None
     for i, d in enumerate(playbacks):
-        raw = getattr(d, "name", "") or ""
+        raw = _dev_field(d, "name", "") or ""
         if isinstance(raw, bytes):
             raw = raw.decode("utf-8", "replace")
         raw = str(raw).strip()
@@ -252,6 +274,13 @@ def _is_stream_url(path: str) -> bool:
     return p.startswith(("http://", "https://", "mms://", "mmsh://", "rtmp://", "rtmps://", "rtsp://"))
 
 
+def _dev_field(d, key, default=""):
+    """miniaudio 1.6+ get_playbacks() returns dicts. Older builds used objects."""
+    if isinstance(d, dict):
+        return d.get(key, default)
+    return getattr(d, key, default)
+
+
 def _find_device_id(name: str):
     if not name or not HAS_MINIAUDIO:
         return None
@@ -263,19 +292,19 @@ def _find_device_id(name: str):
     if stored.isdigit():
         i = int(stored)
         if 0 <= i < len(devices):
-            return devices[i].id
+            return _dev_field(devices[i], "id", None)
         return None
     for d in devices:
-        raw = getattr(d, "name", "") or ""
+        raw = _dev_field(d, "name", "") or ""
         if isinstance(raw, bytes):
             raw = raw.decode("utf-8", "replace")
         if str(raw) == stored:
-            return d.id
+            return _dev_field(d, "id", None)
     for did, label in list_output_devices():
         if stored == label and str(did).isdigit():
             i = int(did)
             if 0 <= i < len(devices):
-                return devices[i].id
+                return _dev_field(devices[i], "id", None)
     return None
 
 
@@ -321,7 +350,8 @@ def _ffmpeg_decode_to_wav(filepath: str, cancel=None) -> str | None:
     fd, tmp = tempfile.mkstemp(suffix=".wav")
     os.close(fd)
     cmd = [
-        exe, "-y", "-nostdin", "-i", filepath,
+        exe, "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", filepath,
         "-f", "wav", "-acodec", "pcm_s16le",
         "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS), tmp,
     ]
@@ -335,6 +365,27 @@ def _ffmpeg_decode_to_wav(filepath: str, cancel=None) -> str | None:
         log(f"[ffmpeg] {_FFMPEG_LAST_ERROR}", 40)
         _cleanup_file(tmp)
         return None
+
+    # Always drain stderr. Reading it only after the process exits deadlocks as
+    # soon as ffmpeg fills the pipe buffer (~64 KB) and blocks in write().
+    err_tail = {"data": b""}
+
+    def _drain(pipe):
+        buf = b""
+        try:
+            while True:
+                chunk = pipe.read(1024)
+                if not chunk:
+                    break
+                buf = (buf + chunk)[-400:]
+        except Exception:
+            pass
+        err_tail["data"] = buf
+
+    drain_thread = threading.Thread(
+        target=_drain, args=(proc.stderr,), daemon=True)
+    drain_thread.start()
+
     try:
         while proc.poll() is None:
             if cancel is not None and cancel():
@@ -351,11 +402,8 @@ def _ffmpeg_decode_to_wav(filepath: str, cancel=None) -> str | None:
                 _cleanup_file(tmp)
                 return None
             time.sleep(0.05)
-        err = b""
-        try:
-            err = (proc.stderr.read() if proc.stderr else b"")[-400:]
-        except Exception:
-            pass
+        drain_thread.join(0.5)
+        err = err_tail["data"] or b""
         if proc.returncode != 0 or not os.path.isfile(tmp) or os.path.getsize(tmp) < 128:
             detail = err.decode("utf-8", "ignore").strip().splitlines()
             tail = detail[-1] if detail else ""
@@ -701,6 +749,13 @@ def _file_bits(fmt) -> int:
     return 16
 
 
+def layout_channel_count(layout) -> int:
+    try:
+        return int(OUT_LAYOUT_MAP.get(str(layout), 2))
+    except (TypeError, ValueError):
+        return 2
+
+
 def _clamp_output(file_rate, file_bits, file_ch, want_rate, want_bits, want_ch):
     """User picks the ceiling. If the file is lower, keep the file's own value."""
     rate = int(want_rate or SAMPLE_RATE)
@@ -709,7 +764,11 @@ def _clamp_output(file_rate, file_bits, file_ch, want_rate, want_bits, want_ch):
     bits = int(want_bits or 16)
     if bits not in OUT_BITS:
         bits = 16
-    ch = 1 if int(want_ch or 2) <= 1 else 2
+    ch = int(want_ch or 2)
+    if ch < 1:
+        ch = 1
+    if ch > 32:
+        ch = 32
     fr = int(file_rate or 0)
     fb = int(file_bits or 0)
     fc = int(file_ch or 0)
@@ -718,7 +777,7 @@ def _clamp_output(file_rate, file_bits, file_ch, want_rate, want_bits, want_ch):
     if 0 < fb < bits:
         bits = 8 if fb <= 8 else 16
     if 0 < fc < ch:
-        ch = 1
+        ch = fc
     return rate, bits, ch
 
 
@@ -793,7 +852,11 @@ class MiniaudioBackend(AudioBackend):
             bits = 16
         self.out_rate = rate
         self.out_bits = bits
-        self.out_channels = 1 if int(channels or 2) <= 1 else 2
+        try:
+            ch = int(channels or 2)
+        except (TypeError, ValueError):
+            ch = 2
+        self.out_channels = 1 if ch < 1 else 32 if ch > 32 else ch
 
     def set_extra_devices(self, names):
         self.extra_devices = [str(n or "") for n in (names or [])][:2]
@@ -898,15 +961,31 @@ class MiniaudioBackend(AudioBackend):
         self._close_extras()
 
         def _open(device_name):
-            device_id = _find_device_id(device_name)
-            dev = miniaudio.PlaybackDevice(
+            kwargs = dict(
                 output_format=_layout_from_type(self._samp_type),
                 nchannels=sig[1],
                 sample_rate=rate,
-                device_id=device_id,
                 buffersize_msec=20,
                 callback_periods=2,
             )
+            if device_name == NO_DEVICE:
+                if HAS_MINIAUDIO and hasattr(miniaudio, "Backend"):
+                    kwargs["backends"] = [miniaudio.Backend.NULL]
+                log("[miniaudio] no device, clock only", 20)
+            else:
+                try:
+                    kwargs["device_id"] = _find_device_id(device_name)
+                except Exception as e:
+                    log(f"[miniaudio] device id lookup failed: {e}", 30)
+                    kwargs["device_id"] = None
+            try:
+                dev = miniaudio.PlaybackDevice(**kwargs)
+            except Exception:
+                if "device_id" in kwargs and kwargs["device_id"] is not None:
+                    kwargs["device_id"] = None
+                    dev = miniaudio.PlaybackDevice(**kwargs)
+                else:
+                    raise
             self._arm_playback(dev, wrapped)
             return dev
 
@@ -973,6 +1052,12 @@ class MiniaudioBackend(AudioBackend):
         """ma_device_start fills one buffer before you hear anything, and WASAPI
         drops it. That buffer was the first 500–1000ms of the song. Fill it
         with silence, then switch to the file so sample 0 is what gets played."""
+        try:
+            if getattr(dev, "callback_generator", None) is not None or getattr(dev, "running", False):
+                dev.callback_generator = None
+                dev.stop()
+        except Exception:
+            pass
         dev.start(self._silence_gen())
         dev.callback_generator = wrapped
 
@@ -980,9 +1065,11 @@ class MiniaudioBackend(AudioBackend):
         primary = str(self.device_name or "")
         seen = {primary}
         for name in list(self.extra_devices or [])[:2]:
+            if name == NO_DEVICE:
+                continue
             key = str(name or "")
             if key in seen:
-                log(f"[miniaudio] skip duplicate output '{key or 'default'}'", 30)
+                log(f"[miniaudio] skip duplicate output '{key or 'default'}'", 20)
                 continue
             seen.add(key)
             q = queue.Queue(maxsize=16)
@@ -1133,7 +1220,9 @@ class MiniaudioBackend(AudioBackend):
         need = int(num_frames or 0)
         ch = max(1, int(self._channels or CHANNELS))
         if need <= 0:
-            return next(stream)
+            # stream_file() already primed the decoder. A bare next() here would
+            # throw its first buffer away, which is the start of the song.
+            need = 1
         parts = []
         guard = 0
         ask_cap = _STREAM_PULL_FRAMES
@@ -1195,10 +1284,7 @@ class MiniaudioBackend(AudioBackend):
                         num_frames = yield self._silence_block(n)
                         continue
                     try:
-                        if num_frames:
-                            chunk = self._pull_frames(stream, n)
-                        else:
-                            chunk = self._pull_frames(stream, n)
+                        chunk = self._pull_frames(stream, n)
                     except StopIteration:
                         self._ended = True
                         self._fire_end()
@@ -1357,9 +1443,18 @@ class MiniaudioBackend(AudioBackend):
             return (0.0, 0.0, 0.0)
         if n < 64:
             return (0.0, 0.0, 0.0)
+        # The output format is whatever the user picked, so a hard-coded /32768
+        # made the bars sit near zero at 8 bit and pin at 32 bit.
+        typecode = getattr(self, "_samp_type", "h") or "h"
+        if typecode == "B":
+            scale, center = 128.0, 128.0
+        elif typecode == "i":
+            scale, center = 2147483648.0, 0.0
+        else:
+            scale, center = 32768.0, 0.0
         np = _numpy()
         if np is not None:
-            arr = np.asarray(samples, dtype=np.float32).reshape(-1) / 32768.0
+            arr = (np.asarray(samples, dtype=np.float32).reshape(-1) - center) / scale
             n = int(arr.size)
             third = max(1, n // 3)
 
@@ -1376,7 +1471,7 @@ class MiniaudioBackend(AudioBackend):
             s = 0
             c = 0
             for i in range(start, end, 2):
-                v = samples[i] / 32768.0
+                v = (samples[i] - center) / scale
                 s += v * v
                 c += 1
             if c == 0:
@@ -1982,7 +2077,7 @@ class AudioEngine:
     def set_output_format(self, rate, bits, channels):
         self.out_rate = int(rate or SAMPLE_RATE)
         self.out_bits = int(bits or 16)
-        self.out_channels = 1 if int(channels or 2) <= 1 else 2
+        self.out_channels = 1 if int(channels or 2) < 1 else min(32, int(channels or 2))
         if self._backend is not None and hasattr(self._backend, "set_output_format"):
             self._backend.set_output_format(self.out_rate, self.out_bits, self.out_channels)
 
@@ -2006,7 +2101,7 @@ class AudioEngine:
             self._backend.on_end = cb
 
     def set_device_name(self, name: str):
-        name = name or ""
+        name = NO_DEVICE if name == NO_DEVICE else (name or "")
         if name == self.device_name:
             return
         self.device_name = name
