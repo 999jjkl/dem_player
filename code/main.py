@@ -1,20 +1,21 @@
-"""dem_player 0.22.22 — PySide6 UI. Playback via audio.AudioEngine."""
+"""dem_player 0.22.27 — PySide6 UI. Playback via audio.AudioEngine."""
 import sys
 import os
 import shutil
 import re
+import threading
 import traceback
 import random
 from collections import OrderedDict
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QFrame, QSlider, QSizePolicy,
+    QLabel, QListWidget, QListWidgetItem, QFrame, QSizePolicy,
     QInputDialog, QLineEdit, QStackedWidget, QPushButton, QMessageBox,
     QSystemTrayIcon, QMenu, QStyle, QFileDialog, QDialog, QTextEdit,
     QDialogButtonBox
 )
-from PySide6.QtCore import Qt, QTimer, QEvent, Slot, QPoint, QObject
+from PySide6.QtCore import Qt, QTimer, QEvent, Signal, Slot, QPoint, QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import (
     QFont, QKeyEvent, QFontDatabase, QPainter, QColor, QPen, QFontMetrics,
@@ -41,12 +42,14 @@ from storage import (
 )
 from audio import (
     AudioEngine, list_output_devices, HAS_MINIAUDIO, FFMPEG_EXT,
+    OPENMPT_EXT, MIDI_EXT,
     probe_ffmpeg, probe_openmpt, probe_fluidsynth, probe_soundfont,
-    ffmpeg_last_error, OUT_RATES, OUT_BITS,
+    ffmpeg_last_error, OUT_RATES, OUT_BITS, OUT_LAYOUTS, NO_DEVICE, layout_channel_count,
 )
 from converters import (
     ConversionThread, FfmpegDecodeThread, DurationScanThread,
     FurnaceConverter, AsapConverter, ZxtuneConverter, PmdConverter,
+    OpenMptConverter, FluidSynthConverter,
 )
 
 # numpy / sounddevice are heavy. Import them the first time audio-level needs them.
@@ -86,6 +89,8 @@ def _ensure_sd():
 QWIDGETSIZE_MAX = 16777215
 UI_FONT_PT = 10
 IPC_NAME = "dem_player_single"
+# rendered module/PMD WAVs live in %TEMP% until they age out
+CACHE_MAX_BYTES = 400 * 1024 * 1024
 
 # ---------- custom font ----------
 def load_custom_font():
@@ -709,6 +714,15 @@ class ColourDialog(QDialog):
 
 
 # ---------- main window ----------
+class _EndBridge(QObject):
+    """miniaudio calls on_end on its own thread, where no Qt event loop runs.
+
+    A bare QTimer.singleShot() from there never fires (Qt: "Timers can only be
+    used with threads started with QThread"), so bounce the callback through a
+    queued signal instead. update_ui() no longer has to poll for the end.
+    """
+
+    ended = Signal()
 class MusicRoom(QMainWindow):
     THEMES = [
         ("Black & White",      "#000000", "#FFFFFF"),
@@ -801,7 +815,9 @@ class MusicRoom(QMainWindow):
         if self.time_format not in (TIME_FORMAT_MM_SS, TIME_FORMAT_MM_SS_CC):
             self.time_format = TIME_FORMAT_MM_SS_CC
 
-        self.output_device = settings.get("output_device", "") or ""
+        self.output_device = str(settings.get("output_device") or "")
+        if self.output_device == NO_DEVICE:
+            pass
         try:
             self.out_rate = int(settings.get("out_rate", 44100))
         except (TypeError, ValueError):
@@ -814,23 +830,20 @@ class MusicRoom(QMainWindow):
             self.out_bits = 16
         if self.out_bits not in OUT_BITS:
             self.out_bits = 16
-        try:
-            self.out_channels = 1 if int(settings.get("out_channels", 2)) <= 1 else 2
-        except (TypeError, ValueError):
-            self.out_channels = 2
-        try:
-            self.output_count = int(settings.get("output_count", 1))
-        except (TypeError, ValueError):
-            self.output_count = 1
-        if self.output_count not in (1, 2, 3):
-            self.output_count = 1
-        self.output_device_2 = settings.get("output_device_2", "") or ""
-        self.output_device_3 = settings.get("output_device_3", "") or ""
+        self.out_layout = str(settings.get("out_layout") or "")
+        if self.out_layout not in dict(OUT_LAYOUTS):
+            self.out_layout = "2.0"
+        self.out_channels = layout_channel_count(self.out_layout)
+        self.output_device_2 = settings.get("output_device_2", NO_DEVICE)
+        self.output_device_2 = NO_DEVICE if self.output_device_2 is None else str(self.output_device_2)
+        self.output_device_3 = settings.get("output_device_3", NO_DEVICE)
+        self.output_device_3 = NO_DEVICE if self.output_device_3 is None else str(self.output_device_3)
         self.show_track_meta = bool(settings.get("show_track_meta", True))
         legacy_skips = [p for p in (settings.get("skip_paths") or []) if isinstance(p, str)]
         if legacy_skips and not self.skip_paths:
             self.skip_paths = legacy_skips
             self._save_playlist()
+        self._rebuild_skip_keys()
         self.custom_themes = list(settings.get("custom_themes") or [])
         self.show_advanced_audio = False
         self.engine_mode = "auto"
@@ -859,19 +872,21 @@ class MusicRoom(QMainWindow):
         self.asap_available = AsapConverter.available()
         self.zxtune_available = ZxtuneConverter.available()
         self.pmd_available = PmdConverter.available()
-        # File exists only — do not CDLL / import fluidsynth before the window is up.
-        self.ffmpeg_available = os.path.isfile(resource_path("ffmpeg.exe"))
-        self.libopenmpt_available = os.path.isfile(resource_path("openmpt123.exe")) or os.path.isfile(resource_path("libopenmpt.dll"))
-        self.fluidsynth_available = os.path.isfile(resource_path("fluidsynth.exe")) or os.path.isfile(resource_path("libfluidsynth-3.dll"))
-        self.soundfont_available = any(
-            os.path.isfile(resource_path(n))
-            for n in ("soundfont.sf2", "FluidR3_GM.sf2", "weedsgm3.sf2")
-        )
+        self.openmpt_available = OpenMptConverter.available()
+        self.midi_available = FluidSynthConverter.available()
+        # The probes below only look at files and PATH. None of them CDLL-loads or
+        # imports fluidsynth, so this stays cheap at startup and matches what
+        # playback will actually find (a tool on PATH used to show as missing).
+        self.ffmpeg_available = bool(probe_ffmpeg())
+        self.libopenmpt_available = self.openmpt_available
+        self.fluidsynth_available = bool(probe_fluidsynth())
+        self.soundfont_available = bool(probe_soundfont())
 
-        def _qt_on_end():
-            QTimer.singleShot(0, self.on_media_end)
-
-        self.audio_engine = AudioEngine(device_name=self.output_device, on_end=_qt_on_end)
+        self._end_bridge = _EndBridge(self)
+        self._end_bridge.ended.connect(
+            self.on_media_end, Qt.ConnectionType.QueuedConnection)
+        self.audio_engine = AudioEngine(
+            device_name=self.output_device, on_end=self._end_bridge.ended.emit)
         self.audio_engine.set_output_format(self.out_rate, self.out_bits, self.out_channels)
         self._apply_output_routes(restart=False)
         self.audio_engine.set_volume(self.initial_volume)
@@ -892,7 +907,6 @@ class MusicRoom(QMainWindow):
         self.current_playlist = []
         self.current_track_index = -1
         self._random_recent = []
-        self._pending_folder_list = []
         self.current_file_path = None
         self.current_track_info = None
         self.current_engine = 'miniaudio'
@@ -923,6 +937,10 @@ class MusicRoom(QMainWindow):
 
         self.sd_stream = None
         self._system_audio_data = None
+        # PortAudio writes _system_audio_data from its callback thread; the UI
+        # thread reads it 20 times a second. Swap the buffer under a lock instead
+        # of letting it see a half-written array.
+        self._system_audio_lock = threading.Lock()
 
         self._smooth_bass = 0.0
         self._smooth_mid = 0.0
@@ -1015,16 +1033,9 @@ class MusicRoom(QMainWindow):
 
     # ================== AUDIO DEVICE HELPERS ==================
 
-    @staticmethod
-    def _normalize_device_name(s):
-        if not s:
-            return ""
-        s = s.lower()
-        s = re.sub(r"\(.*?\)", "", s)
-        s = re.sub(r"\s+", " ", s).strip()
-        return s
-
     def _device_label(self, device_id):
+        if device_id == NO_DEVICE:
+            return "no Device"
         if not device_id:
             return "System Default"
         for did, desc in list_output_devices():
@@ -1035,68 +1046,76 @@ class MusicRoom(QMainWindow):
     def _main_output_device_label(self):
         return self._device_label(self.output_device)
 
-    def _extra_output_ids(self):
-        extras = []
-        if int(getattr(self, "output_count", 1)) >= 2:
-            extras.append(self.output_device_2 or "")
-        if int(getattr(self, "output_count", 1)) >= 3:
-            extras.append(self.output_device_3 or "")
-        return extras
+    def _keep_device(self, device_id):
+        if device_id == NO_DEVICE:
+            return NO_DEVICE
+        return device_id or ""
+
+    def _active_outputs(self):
+        return [d for d in (self.output_device, self.output_device_2, self.output_device_3) if d != NO_DEVICE]
+
+    def _output_choice_rows(self):
+        rows = [("no Device", NO_DEVICE), ("System Default", "")]
+        for did, name in list_output_devices():
+            rows.append((str(name), did))
+        return rows
 
     def _apply_output_routes(self, restart=False):
-        self.audio_engine.set_extra_devices(self._extra_output_ids())
-        if not restart or not self.current_track_info:
+        track = getattr(self, "current_track_info", None)
+        playing = False
+        if restart and track:
+            try:
+                playing = bool(self.audio_engine.is_playing())
+            except Exception:
+                playing = False
+
+        def _push():
+            active = self._active_outputs()
+            if active:
+                self.audio_engine.set_device_name(active[0])
+                self.audio_engine.set_extra_devices(active[1:])
+            else:
+                self.audio_engine.set_device_name(NO_DEVICE)
+                self.audio_engine.set_extra_devices([])
+
+        if not playing:
+            _push()
             return
-        try:
-            playing = self.audio_engine.is_playing()
-        except Exception:
-            playing = False
-        if playing:
-            track = self.current_track_info
-            QTimer.singleShot(200, lambda t=track: self.play_file(t))
+        self.track_status.setText("Switching audio device...")
+        QTimer.singleShot(500, lambda t=track: ( _push(), self.play_file(t) ))
 
     def _switch_output_device(self, device_id):
-        log(f"[Audio] Switch request: '{device_id}'", 20)
-        resume_track = self.current_track_info
-        was_playing = False
-        try:
-            was_playing = self.audio_engine.is_playing()
-        except Exception:
-            was_playing = False
-        try:
-            self.stop_current_engine()
-        except Exception:
-            pass
-        self._set_keep_awake(False)
-        self.output_device = device_id or ""
-        self.audio_engine.set_device_name(self.output_device)
+        self.output_device = self._keep_device(device_id)
+        log(f"[Audio] Switch request: '{self.output_device}'", 20)
+        self._apply_output_routes(restart=True)
         self._save_settings()
         self.update_settings_list()
-        if resume_track is not None:
-            if was_playing:
-                QTimer.singleShot(400, lambda t=resume_track: self.play_file(t))
-                self.track_status.setText("Switching audio device...")
-            else:
-                self.track_status.setText("Audio device changed")
-        else:
+        try:
+            busy = self.audio_engine.is_playing()
+        except Exception:
+            busy = False
+        if not busy:
             self.track_status.setText("Audio device changed")
 
-    def _set_output_format(self, rate, bits, channels):
+    def _set_output_format(self, rate, bits, layout):
         self.out_rate = int(rate)
         self.out_bits = int(bits)
-        self.out_channels = 1 if int(channels) <= 1 else 2
+        layout = str(layout)
+        if layout not in dict(OUT_LAYOUTS):
+            layout = "2.0"
+        self.out_layout = layout
+        self.out_channels = layout_channel_count(layout)
         self.audio_engine.set_output_format(self.out_rate, self.out_bits, self.out_channels)
         self._save_settings()
         self.update_settings_list()
-        label = "mono" if self.out_channels <= 1 else "stereo"
-        self.track_status.setText(f"Output {self.out_rate} Hz / {self.out_bits} bit / {label}")
+        self.track_status.setText(f"Output {self.out_rate} Hz / {self.out_bits} bit / {self.out_layout}")
         track = self.current_track_info
         try:
             playing = self.audio_engine.is_playing()
         except Exception:
             playing = False
         if playing and track:
-            QTimer.singleShot(200, lambda t=track: self.play_file(t))
+            QTimer.singleShot(500, lambda t=track: self.play_file(t))
 
     def pick_main_device(self):
         devices = list_output_devices()
@@ -1130,13 +1149,14 @@ class MusicRoom(QMainWindow):
             "always_on_top": self.is_always_on_top,
             "allow_screensaver": bool(getattr(self, "allow_screensaver", False)),
             "time_format": self.time_format,
-            "output_device": getattr(self, "output_device", ""),
+            "output_device": self._keep_device(getattr(self, "output_device", "")),
             "out_rate": int(getattr(self, "out_rate", 44100)),
             "out_bits": int(getattr(self, "out_bits", 16)),
             "out_channels": int(getattr(self, "out_channels", 2)),
-            "output_count": int(getattr(self, "output_count", 1)),
-            "output_device_2": getattr(self, "output_device_2", "") or "",
-            "output_device_3": getattr(self, "output_device_3", "") or "",
+            "out_layout": getattr(self, "out_layout", "2.0"),
+            "output_device_2": self._keep_device(getattr(self, "output_device_2", NO_DEVICE)),
+            "output_device_3": self._keep_device(getattr(self, "output_device_3", NO_DEVICE)),
+            "output_routes_v2": True,
             "show_track_meta": bool(getattr(self, "show_track_meta", True)),
             "engine_mode": "auto",
             "custom_themes": list(getattr(self, "custom_themes", []) or []),
@@ -1719,12 +1739,11 @@ class MusicRoom(QMainWindow):
             ]),
             ("Audio", [
                 ("output", "Output Device", self._main_output_device_label()),
-                ("output_count", "Output Count", str(self.output_count)),
                 ("output_2", "Output 2", self._device_label(self.output_device_2)),
                 ("output_3", "Output 3", self._device_label(self.output_device_3)),
                 ("out_rate", "Sample Rate", f"{self.out_rate} Hz"),
                 ("out_bits", "Bit Depth", f"{self.out_bits} bit"),
-                ("out_channels", "Channels", "mono" if self.out_channels <= 1 else "stereo"),
+                ("out_channels", "Channels", self.out_layout),
                 ("audio_level", "Audio Level", yn(self.show_audio_level)),
                 ("audio_source", "Audio Level Source", self.audio_level_source),
                 ("audio_mode", "Audio Level Mode", self.audio_level_mode),
@@ -1798,22 +1817,11 @@ class MusicRoom(QMainWindow):
         elif sid == "time_format":
             self._open_choice("Time Format", "time_format", [("MM:SS", TIME_FORMAT_MM_SS), ("MM:SS.CC", TIME_FORMAT_MM_SS_CC)], self.time_format)
         elif sid == "output":
-            rows = [("System Default", "")]
-            for did, name in list_output_devices():
-                rows.append((str(name), did))
-            self._open_choice("Output Device", "output", rows, self.output_device or "")
-        elif sid == "output_count":
-            self._open_choice("Output Count", "output_count", [("1", 1), ("2", 2), ("3", 3)], self.output_count)
+            self._open_choice("Output Device", "output", self._output_choice_rows(), self.output_device or "")
         elif sid == "output_2":
-            rows = [("System Default", "")]
-            for did, name in list_output_devices():
-                rows.append((str(name), did))
-            self._open_choice("Output 2", "output_2", rows, self.output_device_2 or "")
+            self._open_choice("Output 2", "output_2", self._output_choice_rows(), self.output_device_2 or "")
         elif sid == "output_3":
-            rows = [("System Default", "")]
-            for did, name in list_output_devices():
-                rows.append((str(name), did))
-            self._open_choice("Output 3", "output_3", rows, self.output_device_3 or "")
+            self._open_choice("Output 3", "output_3", self._output_choice_rows(), self.output_device_3 or "")
         elif sid == "out_rate":
             rows = [(str(hz), hz) for hz in OUT_RATES]
             self._open_choice("Sample Rate (Hz)", "out_rate", rows, self.out_rate)
@@ -1821,7 +1829,8 @@ class MusicRoom(QMainWindow):
             rows = [(f"{b} bit", b) for b in OUT_BITS]
             self._open_choice("Bit Depth", "out_bits", rows, self.out_bits)
         elif sid == "out_channels":
-            self._open_choice("Channels", "out_channels", [("mono", 1), ("stereo", 2)], self.out_channels)
+            rows = [(name, name) for name, _n in OUT_LAYOUTS]
+            self._open_choice("Channels", "out_channels", rows, self.out_layout)
         elif sid == "audio_level":
             self.show_audio_level = not self.show_audio_level
             self.audio_level_frame.setVisible(self.show_audio_level)
@@ -2190,25 +2199,23 @@ class MusicRoom(QMainWindow):
             self._save_settings()
             self.update_ui()
         elif kind == "output":
-            self._switch_output_device(payload or "")
-        elif kind == "output_count":
-            self.output_count = int(payload)
+            self.output_device = self._keep_device(payload)
             self._apply_output_routes(restart=True)
             self._save_settings()
         elif kind == "output_2":
-            self.output_device_2 = payload or ""
+            self.output_device_2 = self._keep_device(payload)
             self._apply_output_routes(restart=True)
             self._save_settings()
         elif kind == "output_3":
-            self.output_device_3 = payload or ""
+            self.output_device_3 = self._keep_device(payload)
             self._apply_output_routes(restart=True)
             self._save_settings()
         elif kind == "out_rate":
-            self._set_output_format(int(payload), self.out_bits, self.out_channels)
+            self._set_output_format(int(payload), self.out_bits, self.out_layout)
         elif kind == "out_bits":
-            self._set_output_format(self.out_rate, int(payload), self.out_channels)
+            self._set_output_format(self.out_rate, int(payload), self.out_layout)
         elif kind == "out_channels":
-            self._set_output_format(self.out_rate, self.out_bits, int(payload))
+            self._set_output_format(self.out_rate, self.out_bits, str(payload))
         elif kind == "audio_level":
             self.show_audio_level = bool(payload)
             self.audio_level_frame.setVisible(self.show_audio_level)
@@ -2300,12 +2307,12 @@ class MusicRoom(QMainWindow):
         self.allow_screensaver = False
         self.time_format = TIME_FORMAT_MM_SS_CC
         self.output_device = ""
-        self.output_count = 1
-        self.output_device_2 = ""
-        self.output_device_3 = ""
+        self.output_device_2 = NO_DEVICE
+        self.output_device_3 = NO_DEVICE
         self.show_track_meta = True
         self.out_rate = 44100
         self.out_bits = 16
+        self.out_layout = "2.0"
         self.out_channels = 2
         self.audio_engine.set_output_format(self.out_rate, self.out_bits, self.out_channels)
         self._apply_output_routes(restart=False)
@@ -2434,13 +2441,10 @@ class MusicRoom(QMainWindow):
         lines.append(f"loop mode      : {self.loop_mode_names[self.loop_mode]}")
         lines.append(f"volume         : {self.volume_text.value()}")
         lines.append(f"output device  : {self._main_output_device_label()}")
-        lines.append(f"  actual       : {self.audio_engine.device_name or 'System Default'}")
-        lines.append(f"output count   : {self.output_count}")
-        if self.output_count >= 2:
-            lines.append(f"output 2       : {self._device_label(self.output_device_2)}")
-        if self.output_count >= 3:
-            lines.append(f"output 3       : {self._device_label(self.output_device_3)}")
-        lines.append(f"output format  : {self.out_rate} Hz / {self.out_bits} bit / {self.out_channels} ch")
+        lines.append(f"  actual       : {self._device_label(self.audio_engine.device_name)}")
+        lines.append(f"output 2       : {self._device_label(self.output_device_2)}")
+        lines.append(f"output 3       : {self._device_label(self.output_device_3)}")
+        lines.append(f"output format  : {self.out_rate} Hz / {self.out_bits} bit / {self.out_layout}")
         lines.append(f"skip list      : {len(self.skip_paths)}")
         lines.append("")
         lines.append("--- Audio Level ---")
@@ -2464,7 +2468,9 @@ class MusicRoom(QMainWindow):
         lines.append(f"show cover art : {self.show_cover_art}")
         lines.append(f"show play cnt  : {self.show_play_counts}")
         lines.append(f"log enabled    : {core_mod.LOG_ENABLED}")
-        lines.append(f"log level      : {core_mod.LOG_LEVEL}")
+        # core.log() writes every level; the old line printed a stored number that
+        # nothing ever compared against, which looked like a working filter.
+        lines.append("log levels     : DEBUG..ERROR (no filter)")
         lines.append("")
         lines.append("--- Session ---")
         lines.append(f"sources       : {len(self.source_paths)}")
@@ -2704,14 +2710,16 @@ class MusicRoom(QMainWindow):
             self.sd_stream = None
 
     def _system_audio_callback(self, indata, frames, time, status):
-        self._system_audio_data = indata.copy()
+        with getattr(self, "_system_audio_lock", threading.Lock()):
+            self._system_audio_data = indata.copy()
 
     def _calculate_system_spectrum(self):
         np = _ensure_numpy()
-        if np is None or self._system_audio_data is None:
+        with getattr(self, "_system_audio_lock", threading.Lock()):
+            data = None if self._system_audio_data is None else self._system_audio_data.copy()
+        if np is None or data is None:
             return (0.0, 0.0, 0.0, 0.0)
         try:
-            data = self._system_audio_data
             if data.shape[0] == 0:
                 return (0.0, 0.0, 0.0, 0.0)
             if data.ndim > 1 and data.shape[1] > 1:
@@ -2866,7 +2874,7 @@ class MusicRoom(QMainWindow):
             return str(track)
         if track.get("cue_path"):
             return f"{track['cue_path']}#{track.get('cue_track_number', 0)}"
-        return track.get("path", "")
+        return os.path.normcase(os.path.normpath(track.get("path", "")))
 
     def _track_from_path(self, path, cue_info=None):
         return {
@@ -3278,8 +3286,21 @@ class MusicRoom(QMainWindow):
         if ext in (".sid", ".vgm", ".vgz"):
             return "zxtune" if self.zxtune_available else None
         if ext in (".mml", ".mub", ".muc", ".gwi", ".m", ".m2", ".mz", ".mdx"):
-            return "pmd" if self.pmd_available else None
-        # .mpt is OpenMPT / MultiTracker — not ASAP. Keep it on audio → openmpt123.
+            if self.pmd_available:
+                return "pmd"
+            # No compiler/player, but a WAV rendered beside the .M2 still plays:
+            # PmdConverter.convert() falls back to it.
+            if ext in (".m", ".m2", ".mz") and os.path.isfile(
+                    os.path.splitext(path)[0] + ".wav"):
+                return "pmd"
+            return None
+        # Tracker modules and MIDI have to be rendered to a WAV first. That takes
+        # seconds, so it goes through ConversionThread instead of the GUI thread.
+        if ext in OPENMPT_EXT:
+            return "openmpt" if self.openmpt_available else None
+        if ext in MIDI_EXT:
+            return "fluidsynth" if self.midi_available else None
+        # .mpt is OpenMPT / MultiTracker — not ASAP.
         if ext in (".sap", ".cmc", ".cm3", ".cmr", ".cms", ".dmc", ".dlt",
                    ".mpd", ".rmt", ".tmc", ".tm8", ".tm2", ".fc"):
             return "asap" if self.asap_available else None
@@ -3334,15 +3355,35 @@ class MusicRoom(QMainWindow):
                     os.remove(old_wav)
                 except Exception:
                     pass
-        elif len(self.convert_cache) >= self.cache_max_size:
-            oldest_key = next(iter(self.convert_cache))
-            oldest_wav = self.convert_cache.pop(oldest_key)
-            if os.path.exists(oldest_wav):
+        self.convert_cache[original_key] = wav_path
+        self._trim_convert_cache()
+
+    def _trim_convert_cache(self):
+        """Drop the oldest renders. A PMD/MOD WAV is ~440 KB per second, so a
+        count-only limit of 10 could hold several hundred MB in %TEMP%."""
+        while len(self.convert_cache) > self.cache_max_size:
+            _, oldest = self.convert_cache.popitem(last=False)
+            if os.path.exists(oldest):
                 try:
-                    os.remove(oldest_wav)
+                    os.remove(oldest)
                 except Exception:
                     pass
-        self.convert_cache[original_key] = wav_path
+        while len(self.convert_cache) > 1 and self._convert_cache_bytes() > CACHE_MAX_BYTES:
+            _, oldest = self.convert_cache.popitem(last=False)
+            if os.path.exists(oldest):
+                try:
+                    os.remove(oldest)
+                except Exception:
+                    pass
+
+    def _convert_cache_bytes(self):
+        total = 0
+        for path in self.convert_cache.values():
+            try:
+                total += os.path.getsize(path)
+            except OSError:
+                pass
+        return total
 
     # ================== PLAY ==================
 
@@ -3490,12 +3531,13 @@ class MusicRoom(QMainWindow):
                 del self.convert_cache[cache_key]
 
         self.stop_current_engine()
-        if self.temp_wav:
+        cached_wavs = set(self.convert_cache.values())
+        if self.temp_wav and self.temp_wav not in cached_wavs:
             try:
                 os.remove(self.temp_wav)
             except Exception:
                 pass
-            self.temp_wav = None
+        self.temp_wav = None
 
         self.current_file_path = path
         self.current_track_info = track
@@ -3513,6 +3555,10 @@ class MusicRoom(QMainWindow):
                 msg = "Need asapconv.exe next to the player for SAP/TM8"
             elif ext in (".mml", ".mub", ".muc", ".gwi", ".m", ".m2", ".mz", ".mdx"):
                 msg = "Need a compiler next to the player (PMD, mucom, mvc, or mml2mdx)"
+            elif ext in OPENMPT_EXT:
+                msg = "Need openmpt123.exe (or libopenmpt.dll) next to the player for tracker modules"
+            elif ext in MIDI_EXT:
+                msg = "Need a SoundFont and fluidsynth.exe (or libfluidsynth-3.dll) for MIDI"
             else:
                 msg = "Cannot play - required engine missing"
             log(f"[Play] missing engine for {path}", 40)
@@ -3545,14 +3591,16 @@ class MusicRoom(QMainWindow):
             self._decode_thread.start()
             return
 
-        if engine in ("chiptune_cli", "asap", "zxtune", "pmd"):
+        if engine in ("chiptune_cli", "asap", "zxtune", "pmd", "openmpt", "fluidsynth"):
             fname = os.path.basename(path)
             self.track_status.setText(f"Loading [{fname}]")
             self._update_track_display(track)
             self.current_engine = engine
             self._media_end_handled = True
             self.conv_thread = ConversionThread(engine, path)
-            self.conv_thread.finished.connect(lambda wav, eng=engine: self.on_conversion_finished(wav, eng))
+            self.conv_thread.finished.connect(
+                lambda wav, eng=engine, p=path: self.on_conversion_finished(wav, eng, p)
+            )
             self.conv_thread.start()
             return
 
@@ -3844,7 +3892,17 @@ class MusicRoom(QMainWindow):
             self._save_history()
 
 
-    def on_conversion_finished(self, wav, engine):
+    def on_conversion_finished(self, wav, engine, path=None):
+        if path and self.current_file_path:
+            a = os.path.normcase(os.path.normpath(path))
+            b = os.path.normcase(os.path.normpath(self.current_file_path))
+            if a != b:
+                if wav and wav not in self.convert_cache.values() and os.path.isfile(wav):
+                    try:
+                        os.remove(wav)
+                    except Exception:
+                        pass
+                return
         if wav:
             self.temp_wav = wav
             track = self.current_track_info or self._track_from_path(self.current_file_path)
@@ -3872,7 +3930,11 @@ class MusicRoom(QMainWindow):
             elif engine == "asap":
                 msg = "ASAP failed — file damaged, or asapconv.exe missing"
             elif engine == "pmd":
-                msg = "MML failed — dialect not recognised, or that compiler is missing"
+                msg = "MML player failed — no WAV. See the log; a .wav beside the song is used when present"
+            elif engine == "openmpt":
+                msg = "OpenMPT failed — file damaged, or openmpt123.exe / libopenmpt.dll missing"
+            elif engine == "fluidsynth":
+                msg = "FluidSynth failed — file damaged, or the SoundFont / fluidsynth is missing"
             else:
                 msg = "Cannot play - converter failed"
             self.track_status.setText(msg)
@@ -3930,14 +3992,15 @@ class MusicRoom(QMainWindow):
         except Exception:
             return os.path.normcase(text)
 
+    def _rebuild_skip_keys(self):
+        """Normalise the skip list once, so a folder listing is O(files)."""
+        self._skip_keys = {
+            key for key in (self._skip_key(p) for p in self.skip_paths if p) if key
+        }
+
     def _is_skipped(self, path):
         key = self._skip_key(path)
-        if not key:
-            return False
-        for saved in self.skip_paths:
-            if self._skip_key(saved) == key:
-                return True
-        return False
+        return bool(key) and key in self._skip_keys
 
     def toggle_skip_selected(self):
         item = self.file_list.currentItem()
@@ -3958,6 +4021,7 @@ class MusicRoom(QMainWindow):
             self.skip_paths.append(path)
             self.track_status.setText("Skip on — list and random will pass it")
         self._save_playlist()
+        self._rebuild_skip_keys()
         log(f"[Skip] {path} skipped={self._is_skipped(path)}", 20)
         self.refresh_current_directory()
 
@@ -4066,7 +4130,6 @@ class MusicRoom(QMainWindow):
     def show_source_list(self):
         log("[UI] show_source_list", 20)
         self.current_dir = None
-        self._pending_folder_list = []
         self.file_list.setUpdatesEnabled(False)
         self.file_list.clear()
         self.current_playlist = []
@@ -4306,7 +4369,6 @@ class MusicRoom(QMainWindow):
     def show_directory(self, path):
         log(f"[UI] show_directory {path}", 20)
         self.current_dir = path
-        self._pending_folder_list = []
         self.current_playlist = []
         self.current_track_index = -1
         self.file_list.setUpdatesEnabled(False)
@@ -4336,7 +4398,6 @@ class MusicRoom(QMainWindow):
 
             for f in files:
                 fpath = os.path.join(path, f)
-                self._pending_folder_list.append(fpath)
                 track = self._track_from_path(fpath)
                 self.file_list.addItem(self._make_item(track))
                 self.current_playlist.append(track)
