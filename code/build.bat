@@ -64,6 +64,14 @@ if exist "mml\compiler\PMDDotNETConsole.exe" (
 ) else (
     echo   - mml\ skipped
 )
+rem the debug RealChipCtlWrap64.dll needs the Visual Studio debug CRT and makes
+rem PMDDotNETPlayer die with "module not found". Prefer the release build.
+if exist "bin2\mml2vgmIDEx64\RealChipCtlWrap64.dll" (
+    if exist "%OUT%\mml\player\RealChipCtlWrap64.dll" (
+        copy /Y "bin2\mml2vgmIDEx64\RealChipCtlWrap64.dll" "%OUT%\mml\player\RealChipCtlWrap64.dll" >nul
+        echo   + mml\player\RealChipCtlWrap64.dll (release)
+    )
+)
 if exist "bin1\NET6\mucomDotNET2wav.exe" (
     xcopy /E /I /Y "bin1\NET6" "%OUT%\bin1\NET6" >nul
     echo   + bin1\NET6\
