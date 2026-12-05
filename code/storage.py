@@ -72,9 +72,10 @@ DEFAULT_SETTINGS = {
     "out_rate": 44100,
     "out_bits": 16,
     "out_channels": 2,
-    "output_count": 1,
-    "output_device_2": "",
-    "output_device_3": "",
+    "out_layout": "2.0",
+    "output_device_2": "__none__",
+    "output_device_3": "__none__",
+    "output_routes_v2": True,
     "show_track_meta": True,
     "show_advanced_audio": False,
     "engine_mode": "auto",
@@ -104,12 +105,19 @@ def _safe_read_json(path):
     return None
 
 
-def _safe_write_json(path, payload):
+def _safe_write_json(path, payload, compact=False):
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=4, ensure_ascii=False)
+            if compact:
+                # cache.dpj holds one entry per file. Indented JSON made it many
+                # times bigger and slow to write on every 5 s flush.
+                json.dump(payload, f, separators=(",", ":"), ensure_ascii=False)
+            else:
+                json.dump(payload, f, indent=4, ensure_ascii=False)
         os.replace(tmp, path)
         return True
     except Exception as e:
@@ -139,6 +147,9 @@ def load_settings():
     data = _safe_read_json(SETTINGS_FILE)
     if not isinstance(data, dict):
         return dict(DEFAULT_SETTINGS)
+    had_layout = "out_layout" in data
+    had_routes = "output_routes_v2" in data
+    old_count = data.get("output_count", 1)
     for k, v in DEFAULT_SETTINGS.items():
         if k not in data:
             data[k] = v
@@ -174,18 +185,41 @@ def load_settings():
     if bits not in (8, 16, 32):
         bits = 16
     data["out_bits"] = bits
-    try:
-        ch = int(data.get("out_channels", 2))
-    except (TypeError, ValueError):
-        ch = 2
-    data["out_channels"] = 1 if ch <= 1 else 2
-    try:
-        count = int(data.get("output_count", 1))
-    except (TypeError, ValueError):
-        count = 1
-    data["output_count"] = 1 if count < 2 else 2 if count == 2 else 3
-    data["output_device_2"] = str(data.get("output_device_2") or "")
-    data["output_device_3"] = str(data.get("output_device_3") or "")
+    layouts = {
+        "1.0": 1, "2.0": 2, "2.1": 3, "3.0": 3, "3.1": 4, "4.0": 4, "4.1": 5,
+        "5.1": 6, "5.2": 7, "7.2": 9, "7.1": 8, "5.1.2": 8, "5.1.4": 10,
+        "7.1.2": 10, "7.1.4": 12, "9.1.6": 16, "11.1.4+": 32,
+    }
+    layout = str(data.get("out_layout") or "") if had_layout else ""
+    if layout not in layouts:
+        try:
+            old_ch = int(data.get("out_channels", 2))
+        except (TypeError, ValueError):
+            old_ch = 2
+        layout = "1.0" if old_ch <= 1 else "2.0"
+    data["out_layout"] = layout
+    data["out_channels"] = layouts[layout]
+    no_dev = "__none__"
+    if not had_routes:
+        try:
+            count = int(old_count)
+        except (TypeError, ValueError):
+            count = 1
+        if count < 2:
+            data["output_device_2"] = no_dev
+        else:
+            data["output_device_2"] = str(data.get("output_device_2") or "")
+        if count < 3:
+            data["output_device_3"] = no_dev
+        else:
+            data["output_device_3"] = str(data.get("output_device_3") or "")
+        data["output_routes_v2"] = True
+    else:
+        d2 = data.get("output_device_2", no_dev)
+        d3 = data.get("output_device_3", no_dev)
+        data["output_device_2"] = no_dev if d2 is None else str(d2)
+        data["output_device_3"] = no_dev if d3 is None else str(d3)
+    data.pop("output_count", None)
     data["show_track_meta"] = bool(data.get("show_track_meta", True))
     return data
 
@@ -249,9 +283,21 @@ def load_playlist_data():
         skips = []
     skips = [str(p) for p in skips if isinstance(p, str) and p][:4000]
 
+    if not isinstance(source_paths, list):
+        source_paths = []
+    if not isinstance(favorites, dict):
+        favorites = {}
+    clean_favs = {}
+    for lid, paths in favorites.items():
+        if not isinstance(lid, str) or not isinstance(paths, list):
+            continue
+        clean = [p for p in paths if isinstance(p, str) and p]
+        if clean:
+            clean_favs[lid] = clean
+
     return {
-        "source_paths": source_paths or [],
-        "favorites": favorites or {},
+        "source_paths": [p for p in source_paths if isinstance(p, str)],
+        "favorites": clean_favs,
         "skip_paths": skips,
     }
 
@@ -272,9 +318,25 @@ def load_history_data():
     data = _safe_read_json(HISTORY_FILE)
     if not isinstance(data, dict):
         return {"history": [], "play_counts": {}}
+    history = data.get("history")
+    if not isinstance(history, list):
+        history = []
+    counts = data.get("play_counts")
+    if not isinstance(counts, dict):
+        counts = {}
+    # A hand-edited or half-written file used to crash the first play with
+    # AttributeError, because main.py calls .get() on this dict.
+    clean_counts = {}
+    for key, value in counts.items():
+        if not isinstance(key, str):
+            continue
+        try:
+            clean_counts[key] = max(0, int(value))
+        except (TypeError, ValueError):
+            continue
     return {
-        "history": data.get("history", []) or [],
-        "play_counts": data.get("play_counts", {}) or {},
+        "history": [p for p in history if isinstance(p, str)][:100],
+        "play_counts": clean_counts,
     }
 
 
@@ -300,7 +362,7 @@ def load_cache():
 
 
 def save_cache(cache_dict):
-    return _safe_write_json(CACHE_FILE, cache_dict)
+    return _safe_write_json(CACHE_FILE, cache_dict, compact=True)
 
 
 def _parse_old_data_txt_path(path):
