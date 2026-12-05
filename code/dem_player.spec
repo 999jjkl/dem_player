@@ -17,7 +17,10 @@ if not os.path.isfile(ICON):
     ICON = None
 
 datas, binaries, hidden = [], [], []
-for pkg in ("numpy", "mutagen"):
+# sounddevice needs its _sounddevice_data / PortAudio binary, not just the .py
+# files, so it has to be collect_all() — a bare hiddenimport left the exe with a
+# working import and a dead "system" audio meter.
+for pkg in ("numpy", "mutagen", "sounddevice"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -31,6 +34,8 @@ hidden += [
     "sounddevice",
     "cffi",
     "_cffi_backend",
+    "pyfluidsynth",
+    "fluidsynth",
     "PySide6.QtCore",
     "PySide6.QtGui",
     "PySide6.QtWidgets",
