@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-APP_VERSION = "0.22.22"
+APP_VERSION = "0.22.27"
 
 TIME_FORMAT_MM_SS = "mm_ss"
 TIME_FORMAT_MM_SS_CC = "mm_ss_cc"
@@ -68,8 +68,19 @@ def same_path(a, b) -> bool:
 
 
 def data_dir() -> str:
+    """`data\\` next to the program. Never raises: the storage paths are built at import."""
     path = os.path.join(app_dir(), "data")
-    os.makedirs(path, exist_ok=True)
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as e:
+        # Importing storage must not kill the app before the log exists. Reads and
+        # writes still fail later, but with a log line that says why.
+        if not getattr(data_dir, "_warned", False):
+            data_dir._warned = True
+            try:
+                log(f"[Data] cannot create {path}: {e}", 40)
+            except Exception:
+                pass
     return path
 
 
@@ -278,16 +289,19 @@ def register_open_with() -> tuple:
         raise OSError("Windows only")
     import winreg
     cmd = player_launch_command()
+    # Python 3.15 removed the short aliases (winreg.HKCU); the long names work
+    # on every version.
+    hkcu = winreg.HKEY_CURRENT_USER
     app = r"Software\Classes\Applications\dem_player.exe"
-    with winreg.CreateKey(winreg.HKCU, app + r"\shell\open\command") as k:
+    with winreg.CreateKey(hkcu, app + r"\shell\open\command") as k:
         winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
-    with winreg.CreateKey(winreg.HKCU, app) as k:
+    with winreg.CreateKey(hkcu, app) as k:
         winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, "dem_player")
-    with winreg.CreateKey(winreg.HKCU, app + r"\SupportedTypes") as k:
+    with winreg.CreateKey(hkcu, app + r"\SupportedTypes") as k:
         for ext in _OPEN_WITH_EXTS:
             winreg.SetValueEx(k, "." + ext, 0, winreg.REG_SZ, "")
     for ext in _OPEN_WITH_EXTS:
-        winreg.CreateKey(winreg.HKCU, rf"Software\Classes\.{ext}\OpenWithList\dem_player.exe").Close()
+        winreg.CreateKey(hkcu, rf"Software\Classes\.{ext}\OpenWithList\dem_player.exe").Close()
     log(f"[OpenWith] registered {cmd}", 20)
     return len(_OPEN_WITH_EXTS), cmd
 
@@ -408,7 +422,14 @@ def apply_window_blur(hwnd, enable: bool = False, opacity: int = 40, kind: str |
 
 
 def apply_cpu_affinity() -> None:
+    """Opt-in only (DEM_CPU_AFFINITY=1).
+
+    Pinning the whole process to one core slows ffmpeg decoding and module
+    rendering, and the audio callback keeps its own timing. It is off by default.
+    """
     if sys.platform != "win32":
+        return
+    if os.environ.get("DEM_CPU_AFFINITY", "0") != "1":
         return
     try:
         import multiprocessing
