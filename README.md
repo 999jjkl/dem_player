@@ -52,7 +52,7 @@ Opening Settings does **not** stop the song. Mini and Bar cannot open Settings.
 | **ASAP** | `.sap` `.tm8` `.tm2` and other Atari 8-bit files |
 | **ZXTune** | `.sid` `.vgm` `.vgz` |
 | **PMD / MUCOM** | `.mml` `.m` `.m2` `.mz` `.mub` `.muc` `.gwi` `.mdx` (PC-98 / PC-88, needs the sidecar tools) |
-| **CUE** | `.cue` `.cue.txt` |
+| **CUE** | `.cue` |
 
 If a tool is missing, that format fails and the status line says so.
 
