@@ -1,0 +1,15 @@
+[package]
+name = "dem_audio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cpal = "0.15"
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py310"] }
+rtrb = "0.4.1"
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4"] }
+
+[lib]
+name = "dem_audio"
+crate-type = ["cdylib"]
+

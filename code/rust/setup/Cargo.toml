@@ -1,0 +1,9 @@
+[package]
+name = "dem_player_setup"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dirs = "7.0.0"
+winreg = "0.56.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

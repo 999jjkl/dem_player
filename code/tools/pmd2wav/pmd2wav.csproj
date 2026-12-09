@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>pmd2wav</AssemblyName>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>CS0618;MSB3277</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The DLLs that ship with PMDDotNETPlayer. Private=true so the build
+         output has them too; mml\player already contains identical copies. -->
+    <Reference Include="MDSound">
+      <HintPath>..\..\mml\player\MDSound.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="PMDDotNETDriver">
+      <HintPath>..\..\mml\player\PMDDotNETDriver.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="PMDDotNETCommon">
+      <HintPath>..\..\mml\player\PMDDotNETCommon.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="musicDriverInterface">
+      <HintPath>..\..\mml\player\musicDriverInterface.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
