@@ -965,7 +965,11 @@ class FfmpegDecodeThread(QThread):
 
 
 class DurationScanThread(QThread):
-    """F10: read durations off the UI thread. One signal per file."""
+    """F10: read durations off the UI thread. One signal per file.
+
+    Uses dem_tools.exe (Rust, all cores) when it is there; the Python loop is
+    the fallback. Both emit the same progress signals.
+    """
     progress = Signal(int, int, str, int)
     done = Signal(int, int)
 
@@ -973,12 +977,37 @@ class DurationScanThread(QThread):
         super().__init__()
         self.paths = list(paths)
 
+    def _cancel(self):
+        if hasattr(self, "isInterruptionRequested"):
+            return self.isInterruptionRequested()
+        return False
+
     def run(self):
         from core import probe_file_duration_ms
-        ok = 0
+        import rusttools
+
         total = len(self.paths)
+        if rusttools.available():
+            state = {"done": 0, "ok": 0}
+
+            def on_result(item):
+                state["done"] += 1
+                if item.get("ok"):
+                    state["ok"] += 1
+                self.progress.emit(
+                    state["done"], total, item.get("path", ""),
+                    int(item.get("duration_ms") or -1))
+
+            result = rusttools.probe_many(
+                self.paths, on_result=on_result, cancel=self._cancel)
+            if result is not None:
+                self.done.emit(state["ok"], total)
+                return
+            # helper died: fall through to the Python loop
+
+        ok = 0
         for i, path in enumerate(self.paths, 1):
-            if hasattr(self, "isInterruptionRequested") and self.isInterruptionRequested():
+            if self._cancel():
                 self.done.emit(ok, total)
                 return
             ms = 0

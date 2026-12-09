@@ -2059,6 +2059,130 @@ OPENMPT_EXT = {
 }
 MIDI_EXT = {".mid", ".midi", ".rmi", ".kar"}
 
+# Rust playback engine (dem_audio.pyd). Optional: missing or broken means the
+# miniaudio backend handles everything, exactly as before.
+try:
+    import dem_audio as _dem_audio
+    HAS_RUST_AUDIO = True
+except Exception:
+    _dem_audio = None
+    HAS_RUST_AUDIO = False
+
+
+class RustBackend(AudioBackend):
+    """cpal + symphonia in Rust. v1: local mono/stereo files, one device.
+
+    Returns False from play() for anything it does not handle, so AudioEngine
+    falls through to the miniaudio/ffmpeg backends.
+    """
+
+    def __init__(self, device_name="", on_end=None):
+        self.on_end = on_end
+        self.last_error = ""
+        self._ended = False
+        self._extras = []
+        self._engine = _dem_audio.Engine()
+        self._engine.set_device_name(str(device_name or ""))
+        self._engine.set_volume(50)
+
+    def set_output_format(self, rate, bits, channels):
+        try:
+            self._engine.set_output_format(int(rate), int(bits), int(channels))
+        except Exception:
+            pass
+
+    def set_extra_devices(self, names):
+        self._extras = [str(n or "") for n in (names or [])][:2]
+
+    def play(self, filepath, start_ms=0):
+        if self._extras:
+            self.last_error = "rust engine is single-output"
+            return False
+        try:
+            ok = bool(self._engine.play(filepath, int(start_ms or 0)))
+        except Exception as e:
+            self.last_error = f"rust engine: {e}"
+            return False
+        if not ok:
+            self.last_error = self._engine.last_error() or "rust engine could not play"
+            return False
+        self._ended = False
+        self.last_error = ""
+        return True
+
+    def stop(self):
+        self._engine.stop()
+        self._ended = False
+
+    def pause(self):
+        self._engine.pause()
+
+    def resume(self):
+        self._engine.resume()
+
+    def is_playing(self):
+        self._drain()
+        return bool(self._engine.is_playing())
+
+    def is_paused(self):
+        return bool(self._engine.is_paused())
+
+    def get_time(self):
+        self._drain()
+        return self._engine.get_time()
+
+    def get_position(self):
+        return float(self._engine.get_position())
+
+    def set_position(self, ratio):
+        try:
+            self._engine.set_position(float(ratio))
+        except Exception:
+            pass
+
+    def set_volume(self, vol_percent):
+        try:
+            self._engine.set_volume(int(vol_percent))
+        except Exception:
+            pass
+
+    def get_level(self):
+        return self._engine.get_level()
+
+    def get_spectrum_bands(self):
+        return self._engine.get_spectrum_bands()
+
+    def stream_failed(self):
+        return bool(self._engine.stream_failed())
+
+    def free(self):
+        try:
+            self._engine.free()
+        except Exception:
+            pass
+
+    def _drain(self):
+        """End-of-track is polled, not called back: the audio thread never
+        touches Python."""
+        try:
+            event = self._engine.poll_event()
+        except Exception:
+            return
+        if not event:
+            return
+        if event == "ended":
+            if not self._ended:
+                self._ended = True
+                if self.on_end:
+                    try:
+                        self.on_end()
+                    except Exception as e:
+                        log(f"[rust] on_end: {e}", 30)
+        elif event.startswith("error:"):
+            self.last_error = event[6:]
+            log(f"[rust] {self.last_error}", 40)
+
+
 
 class AudioEngine:
     def __init__(self, device_name: str = "", on_end=None):
@@ -2126,6 +2250,8 @@ class AudioEngine:
             return OpenMptBackend(**kwargs)
         if kind == "fluidsynth":
             return FluidSynthBackend(**kwargs)
+        if kind == "rust":
+            return RustBackend(**kwargs)
         return MiniaudioBackend(**kwargs)
 
     def pick_kind(self, filepath: str) -> str:
@@ -2138,6 +2264,11 @@ class AudioEngine:
             return "openmpt"
         if ext in FFMPEG_EXT:
             return "ffmpeg"
+        # Rust handles the common local formats with less latency and no GIL.
+        # It is single-output and mono/stereo only; anything else stays Python.
+        if (ext in MINIAUDIO_EXT and HAS_RUST_AUDIO
+                and not self.extra_devices and self.out_channels <= 2):
+            return "rust"
         if ext in MINIAUDIO_EXT:
             return "miniaudio"
         return "ffmpeg"
@@ -2155,6 +2286,10 @@ class AudioEngine:
                 order.append("miniaudio")
         elif kind == "miniaudio":
             order.append("ffmpeg")
+        elif kind == "rust":
+            # The Rust engine is narrower on purpose; the old backends are the
+            # safety net for anything it refuses.
+            order.extend(["miniaudio", "ffmpeg"])
         # Same backend: reuse the already-open playback device.
         if self._backend is not None and self._backend_name == order[0]:
             try:
@@ -2211,6 +2346,13 @@ class AudioEngine:
     def is_paused(self):
         if not self._backend:
             return False
+        fn = getattr(self._backend, "is_paused", None)
+        if callable(fn):
+            try:
+                return bool(fn())
+            except Exception:
+                return False
+        # backends without the method (miniaudio/ffmpeg) keep their flags
         return getattr(self._backend, "_paused", False) and not getattr(self._backend, "_stopped", True)
 
     def set_volume(self, vol_percent: int):

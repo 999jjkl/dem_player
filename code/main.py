@@ -1,4 +1,4 @@
-"""dem_player 0.22.27 — PySide6 UI. Playback via audio.AudioEngine."""
+"""dem_player 0.22.30 — PySide6 UI. Playback via audio.AudioEngine."""
 import sys
 import os
 import shutil
@@ -27,10 +27,13 @@ from core import (
     APP_VERSION, TIME_FORMAT_MM_SS, TIME_FORMAT_MM_SS_CC,
     app_dir, data_path, resource_path, logs_dir,
     init_log, log, close_log,
-    parse_cue_file, parse_m3u, write_m3u, read_metadata as core_read_metadata,
+    write_m3u, read_metadata as core_read_metadata,
     prevent_sleep, apply_cpu_affinity, apply_window_blur, HAS_MUTAGEN,
     probe_file_duration_ms, same_path, register_open_with,
 )
+# CUE / M3U parsing is in Rust when dem_tools.exe is available; these two
+# wrappers fall back to core.py on their own.
+from rusttools import parse_cue as parse_cue_file, parse_m3u
 import core as core_mod
 from storage import (
     SETTINGS_FILE, PLAYLIST_FILE, HISTORY_FILE, CACHE_FILE,
@@ -38,10 +41,10 @@ from storage import (
     DEFAULT_SETTINGS,
     load_settings, save_settings, load_playlist_data, save_playlist_data,
     load_history_data, save_history_data, load_cache, save_cache,
-    migrate_old_files_if_needed,
+    migrate_old_files_if_needed, migrate_to_relative_paths,
 )
 from audio import (
-    AudioEngine, list_output_devices, HAS_MINIAUDIO, FFMPEG_EXT,
+    AudioEngine, list_output_devices, HAS_MINIAUDIO, HAS_RUST_AUDIO, FFMPEG_EXT,
     OPENMPT_EXT, MIDI_EXT,
     probe_ffmpeg, probe_openmpt, probe_fluidsynth, probe_soundfont,
     ffmpeg_last_error, OUT_RATES, OUT_BITS, OUT_LAYOUTS, NO_DEVICE, layout_channel_count,
@@ -782,7 +785,11 @@ class MusicRoom(QMainWindow):
 
         settings = migrate_old_files_if_needed()
         playlist_data = load_playlist_data()
-        history_data = load_history_data()
+        # One-time: absolute file paths -> paths relative to their source
+        # folder (read, rewrite, verify, drop the old copy).
+        for _name in migrate_to_relative_paths(playlist_data["source_paths"]):
+            log(f"[Paths] {_name} now stores relative paths", 20)
+        history_data = load_history_data(playlist_data["source_paths"])
 
         self.source_paths = playlist_data["source_paths"]
         self.favorites = playlist_data["favorites"]
@@ -897,7 +904,7 @@ class MusicRoom(QMainWindow):
         self._bg_scaled = None
         self._bg_scaled_for = None
 
-        self.folder_cache = load_cache()
+        self.folder_cache = load_cache(self.source_paths)
         self._cache_dirty = False
         self._save_cache_timer = QTimer(self)
         self._save_cache_timer.setSingleShot(True)
@@ -1168,7 +1175,7 @@ class MusicRoom(QMainWindow):
         save_playlist_data(self.source_paths, self.favorites, self.skip_paths)
 
     def _save_history(self):
-        save_history_data(self.history_paths, self.play_counts)
+        save_history_data(self.history_paths, self.play_counts, self.source_paths)
 
     def _save_all_data(self):
         self._save_settings()
@@ -1183,7 +1190,7 @@ class MusicRoom(QMainWindow):
 
     def _write_cache(self):
         if self._cache_dirty:
-            save_cache(self.folder_cache)
+            save_cache(self.folder_cache, self.source_paths)
             self._cache_dirty = False
 
     def _tray_prev(self):
@@ -2445,6 +2452,8 @@ class MusicRoom(QMainWindow):
         lines.append(f"output 2       : {self._device_label(self.output_device_2)}")
         lines.append(f"output 3       : {self._device_label(self.output_device_3)}")
         lines.append(f"output format  : {self.out_rate} Hz / {self.out_bits} bit / {self.out_layout}")
+        lines.append(f"engine         : {'rust (cpal)' if HAS_RUST_AUDIO else 'miniaudio'}"
+                     f"{' / active: ' + str(self.audio_engine.current_name) if self.audio_engine.current_name else ''}")
         lines.append(f"skip list      : {len(self.skip_paths)}")
         lines.append("")
         lines.append("--- Audio Level ---")
@@ -4698,8 +4707,20 @@ def _ipc_send(paths) -> bool:
         sock.write(body.encode("utf-8"))
         sock.flush()
         sock.waitForBytesWritten(500)
-        sock.disconnectFromServer()
-        return True
+        # The server answers "OK" as soon as it has the message. If nothing
+        # comes back the pipe was stale (a killed instance), so this process
+        # should start normally instead of exiting and losing the file.
+        acked = False
+        try:
+            if sock.waitForReadyRead(1200):
+                acked = b"OK" in bytes(sock.readAll())
+        except Exception:
+            acked = False
+        try:
+            sock.disconnectFromServer()
+        except Exception:
+            pass
+        return acked
     except Exception as e:
         log(f"[IPC] send failed: {e}", 30)
         return False
@@ -4723,6 +4744,14 @@ class _IpcHub(QObject):
             return
         sock.waitForReadyRead(800)
         text = bytes(sock.readAll()).decode("utf-8", "replace")
+        # Ack before doing any work: the sender needs to know the message
+        # arrived, and a stale pipe must not swallow the request.
+        try:
+            sock.write(b"OK\n")
+            sock.flush()
+            sock.waitForBytesWritten(300)
+        except Exception:
+            pass
         try:
             sock.disconnectFromServer()
         except Exception:
@@ -4775,3 +4804,6 @@ if __name__ == "__main__":
         print(f"\n程序崩潰: {e}")
         print(traceback.format_exc())
         sys.exit(1)
+
+
+

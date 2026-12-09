@@ -43,12 +43,20 @@ hidden += [
     "storage",
     "audio",
     "converters",
+    "rusttools",
 ]
 
 for name in ("font.ttf", "FPT.ico", "Background.png", "background.png"):
     p = os.path.join(SPECDIR, name)
     if os.path.isfile(p):
         datas.append((p, "."))
+
+# Rust playback engine (cpal + symphonia). Optional: without it AudioEngine
+# stays on miniaudio, so a build must not fail when the pyd is absent.
+_PYD = os.path.join(SPECDIR, "dem_audio.pyd")
+if os.path.isfile(_PYD):
+    binaries.append((_PYD, "."))
+    hidden.append("dem_audio")
 
 a = Analysis(
     [os.path.join(SPECDIR, "main.py")],

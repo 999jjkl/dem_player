@@ -23,6 +23,7 @@ if not exist "%OUT%\dem_player.exe" (
 
 echo [build] copying sidecar tools next to the exe
 for %%F in (
+    dem_tools.exe
     ffmpeg.exe
     ffprobe.exe
     openmpt123.exe

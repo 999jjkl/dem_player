@@ -105,6 +105,104 @@ def _safe_read_json(path):
     return None
 
 
+# ---------- stored paths ----------
+# A path is stored as "@<index>/<path inside source_paths[index]>". The source
+# folders themselves stay absolute (they are the anchor); everything under them
+# follows if the folder is moved and the source is edited in Settings.
+# Anything outside every source stays absolute, and absolute paths are still
+# accepted on load, so old files keep working.
+REL_PREFIX = "@"
+
+# Stream URLs are not files: they must never be run through abspath/relpath.
+_URL_SCHEMES = (
+    "http://", "https://", "mms://", "mmsh://", "rtmp://", "rtmps://", "rtsp://",
+)
+
+
+def _is_url(text):
+    return str(text or "").lower().startswith(_URL_SCHEMES)
+
+
+def _norm_key(path):
+    try:
+        return os.path.normcase(os.path.normpath(str(path)))
+    except Exception:
+        return str(path)
+
+
+def encode_stored_path(path, roots):
+    text = str(path or "")
+    if not text or _is_url(text) or _is_encoded(text):
+        return text
+    try:
+        full = os.path.abspath(text)
+    except Exception:
+        return text
+    best = None
+    for i, root in enumerate(roots or []):
+        root = str(root or "").strip()
+        if not root:
+            continue
+        try:
+            base = os.path.abspath(root)
+        except Exception:
+            continue
+        try:
+            rel = os.path.relpath(full, base)
+        except ValueError:
+            continue            # different drive on Windows
+        if rel.startswith(".."):
+            continue
+        if rel == os.curdir:
+            rel = ""            # the source folder itself (cache keys)
+        if best is None or len(base) > best[0]:
+            best = (len(base), i, rel)
+    if best is None:
+        return text             # not under any source: keep it absolute
+    _, index, rel = best
+    return f"{REL_PREFIX}{index}/" + rel.replace(os.sep, "/")
+
+
+def decode_stored_path(stored, roots):
+    text = str(stored or "")
+    if not _is_encoded(text):
+        return text
+    head, _, rest = text.partition("/")
+    index = head[len(REL_PREFIX):]
+    if not index.isdigit():
+        return text
+    roots = roots or []
+    i = int(index)
+    if i < 0 or i >= len(roots) or not roots[i]:
+        return ""               # that source is gone: drop the entry
+    return os.path.normpath(os.path.join(str(roots[i]), rest.replace("/", os.sep)))
+
+
+def _is_encoded(text):
+    if not text.startswith(REL_PREFIX):
+        return False
+    head = text.partition("/")[0]
+    return len(head) > 1 and head[1:].isdigit() and "/" in text
+
+
+def encode_cache_key(key, roots):
+    text = str(key or "")
+    trailing = text.endswith(("/", "\\"))
+    enc = encode_stored_path(text.rstrip("/\\"), roots)
+    if trailing and not enc.endswith("/"):
+        enc += "/"
+    return enc
+
+
+def decode_cache_key(key, roots):
+    text = str(key or "")
+    trailing = text.endswith("/")
+    dec = decode_stored_path(text, roots)
+    if dec and trailing and not dec.endswith(("/", "\\")):
+        dec += "/"
+    return dec
+
+
 def _safe_write_json(path, payload, compact=False):
     try:
         parent = os.path.dirname(path)
@@ -287,34 +385,57 @@ def load_playlist_data():
         source_paths = []
     if not isinstance(favorites, dict):
         favorites = {}
+    roots = [p for p in source_paths if isinstance(p, str) and p]
     clean_favs = {}
     for lid, paths in favorites.items():
         if not isinstance(lid, str) or not isinstance(paths, list):
             continue
-        clean = [p for p in paths if isinstance(p, str) and p]
+        clean = []
+        for p in paths:
+            if not isinstance(p, str) or not p:
+                continue
+            value = decode_stored_path(p, roots)
+            if value:
+                clean.append(value)
         if clean:
             clean_favs[lid] = clean
+
+    clean_skips = []
+    for p in skips:
+        value = decode_stored_path(p, roots)
+        if value:
+            clean_skips.append(value)
 
     return {
         "source_paths": [p for p in source_paths if isinstance(p, str)],
         "favorites": clean_favs,
-        "skip_paths": skips,
+        "skip_paths": clean_skips,
     }
 
 
 def save_playlist_data(source_paths, favorites, skip_paths=None):
+    roots = [p for p in (source_paths or []) if isinstance(p, str) and p]
     skips = skip_paths or []
     if not isinstance(skips, list):
         skips = []
+    encoded_favs = {}
+    for lid, paths in (favorites or {}).items():
+        if not isinstance(lid, str) or not isinstance(paths, list):
+            continue
+        encoded_favs[lid] = [
+            encode_stored_path(p, roots) for p in paths if isinstance(p, str) and p
+        ]
     return _safe_write_json(PLAYLIST_FILE, {
         "version": APP_VERSION,
         "source_paths": source_paths,
-        "favorites": favorites,
-        "skip_paths": [str(p) for p in skips if isinstance(p, str) and p][:4000],
+        "favorites": encoded_favs,
+        "skip_paths": [
+            encode_stored_path(p, roots) for p in skips if isinstance(p, str) and p
+        ][:4000],
     })
 
 
-def load_history_data():
+def load_history_data(source_paths=None):
     data = _safe_read_json(HISTORY_FILE)
     if not isinstance(data, dict):
         return {"history": [], "play_counts": {}}
@@ -324,45 +445,286 @@ def load_history_data():
     counts = data.get("play_counts")
     if not isinstance(counts, dict):
         counts = {}
+    roots = None if source_paths is None else [
+        p for p in source_paths if isinstance(p, str) and p
+    ]
+
+    def decode(path):
+        if not isinstance(path, str) or not path:
+            return ""
+        if roots is None:
+            return path
+        return decode_stored_path(path, roots)
+
+    clean_history = []
+    for p in history:
+        value = decode(p)
+        if value:
+            clean_history.append(value)
+
     # A hand-edited or half-written file used to crash the first play with
     # AttributeError, because main.py calls .get() on this dict.
     clean_counts = {}
     for key, value in counts.items():
         if not isinstance(key, str):
             continue
+        decoded = decode(key)
+        if not decoded:
+            continue
         try:
-            clean_counts[key] = max(0, int(value))
+            clean_counts[decoded] = max(0, int(value))
         except (TypeError, ValueError):
             continue
     return {
-        "history": [p for p in history if isinstance(p, str)][:100],
+        "history": clean_history[:100],
         "play_counts": clean_counts,
     }
 
 
-def save_history_data(history_paths, play_counts):
+def save_history_data(history_paths, play_counts, source_paths=None):
+    roots = None if source_paths is None else [
+        p for p in source_paths if isinstance(p, str) and p
+    ]
+
+    def encode(path):
+        return encode_stored_path(path, roots) if roots is not None else path
+
+    # Two absolute keys that differ only in separators ("D:\x" / "D:/x") become
+    # the same relative key, so add the counts instead of losing one of them.
+    encoded_counts = {}
+    for key, value in (play_counts or {}).items():
+        encoded = encode(key)
+        try:
+            encoded_counts[encoded] = encoded_counts.get(encoded, 0) + int(value)
+        except (TypeError, ValueError):
+            encoded_counts[encoded] = encoded_counts.get(encoded, 0)
     return _safe_write_json(HISTORY_FILE, {
         "version": APP_VERSION,
-        "history": history_paths[:100] if history_paths else [],
-        "play_counts": play_counts if play_counts else {},
+        "history": [encode(p) for p in (history_paths or [])[:100]],
+        "play_counts": encoded_counts,
     })
 
 
-def load_cache():
+def _merge_cache_payload(prev, payload):
+    """Two cache entries for the same folder: union their file lists."""
+    if not isinstance(prev, dict) or not isinstance(payload, dict):
+        return payload
+    files = {}
+    for item in (prev.get("files") or []):
+        if isinstance(item, dict) and item.get("filename"):
+            files[item["filename"]] = item
+    for item in (payload.get("files") or []):
+        if isinstance(item, dict) and item.get("filename"):
+            files.setdefault(item["filename"], item)
+    merged = dict(prev)
+    merged.update(payload)
+    merged["files"] = list(files.values())
+    return merged
+
+
+def _map_cache_keys(cache_dict, source_paths, decode):
+    if source_paths is None or not isinstance(cache_dict, dict):
+        return cache_dict
+    roots = [p for p in source_paths if isinstance(p, str) and p]
+    out = {}
+    for key, payload in cache_dict.items():
+        if not isinstance(key, str):
+            continue
+        if decode:
+            mapped = decode_cache_key(key, roots)
+        else:
+            mapped = encode_cache_key(key, roots)
+        if not mapped:
+            continue
+        if mapped in out:
+            out[mapped] = _merge_cache_payload(out[mapped], payload)
+        else:
+            out[mapped] = payload
+    return out
+
+
+def load_cache(source_paths=None):
     data = _safe_read_json(CACHE_FILE)
     if isinstance(data, dict):
-        return data
+        return _map_cache_keys(data, source_paths, True)
     for fallback in (OLD_CACHE_JSON, OLD_CACHE_ALT, os.path.join(app_dir(), "cache.dpch")):
         data = _safe_read_json(fallback)
         if isinstance(data, dict):
             log(f"[Migrate] Loaded cache from {fallback}", 20)
-            save_cache(data)
-            return data
+            save_cache(data, source_paths)
+            return _map_cache_keys(data, source_paths, True)
     return {}
 
 
-def save_cache(cache_dict):
-    return _safe_write_json(CACHE_FILE, cache_dict, compact=True)
+def save_cache(cache_dict, source_paths=None):
+    data = _map_cache_keys(cache_dict, source_paths, False)
+    return _safe_write_json(CACHE_FILE, data, compact=True)
+
+
+# ---------- one-time absolute -> relative rewrite ----------
+def _iter_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _iter_strings(item)
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            yield from _iter_strings(key)
+            yield from _iter_strings(value)
+
+
+def _has_absolute_paths(obj):
+    for text in _iter_strings(obj):
+        if not text or _is_encoded(text):
+            continue
+        try:
+            if os.path.isabs(text):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _has_encodable_paths(obj, roots, cache_keys=False):
+    """True when at least one stored path could become relative.
+
+    Paths outside every source stay absolute on purpose, so plain
+    "_has_absolute_paths" would make the migration run on every startup.
+    """
+    for text in _iter_strings(obj):
+        if not text or _is_encoded(text):
+            continue
+        encoded = (
+            encode_cache_key(text, roots) if cache_keys
+            else encode_stored_path(text, roots)
+        )
+        if encoded != text:
+            return True
+    return False
+
+
+def _playlist_signature(data):
+    return (
+        tuple(sorted(_norm_key(p) for p in data["source_paths"])),
+        tuple(sorted((lid, tuple(_norm_key(p) for p in paths))
+                     for lid, paths in data["favorites"].items())),
+        tuple(sorted(_norm_key(p) for p in data["skip_paths"])),
+    )
+
+
+def _history_signature(data):
+    # Counts are summed per normalised path: the old files can hold "D:\x" and
+    # "D:/x" for the same file, and they collapse into one relative key.
+    merged = {}
+    for key, value in data["play_counts"].items():
+        norm = _norm_key(key)
+        merged[norm] = merged.get(norm, 0) + int(value)
+    return (
+        tuple(sorted(_norm_key(p) for p in data["history"])),
+        tuple(sorted(merged.items())),
+    )
+
+
+def _cache_signature(data):
+    # Same idea for cache folders: merge by normalised key, union the filenames.
+    merged = {}
+    for key, payload in data.items():
+        norm = _norm_key(key)
+        bucket = merged.setdefault(norm, set())
+        if isinstance(payload, dict):
+            for item in (payload.get("files") or []):
+                if isinstance(item, dict) and item.get("filename"):
+                    bucket.add(item["filename"])
+    return (
+        tuple(sorted(merged)),
+        sum(len(v) for v in merged.values()),
+    )
+
+
+def _migrate_file(name, path, loader, saver, signature):
+    """read old -> write relative -> read back -> compare -> drop the old file."""
+    backup = path + ".abs.bak"
+    try:
+        shutil.copy2(path, backup)
+    except OSError as e:
+        log(f"[Paths] cannot back up {path}: {e}", 30)
+        return None
+
+    before = signature(loader())
+    current = loader()
+    saver(current)
+    after = signature(loader())
+    if before != after:
+        # Put the original back; a failed conversion must never lose entries.
+        try:
+            shutil.move(backup, path)
+        except OSError as e:
+            log(f"[Paths] restore {path} failed: {e}", 40)
+        log(f"[Paths] {name}: verification failed, kept the absolute paths", 40)
+        return None
+
+    # Verified: the backup is the old absolute-path file, so remove it.
+    try:
+        os.remove(backup)
+    except OSError:
+        pass
+    log(f"[Paths] {name}: stored as relative paths", 20)
+    return name
+
+
+def migrate_to_relative_paths(source_paths):
+    """Rewrite play_list / play_history / cache once, verifying each step.
+
+    Returns the names that were converted. The source folders themselves stay
+    absolute: they are the anchor every relative path is resolved against.
+    """
+    roots = [p for p in (source_paths or []) if isinstance(p, str) and p]
+    if not roots:
+        return []
+    converted = []
+
+    raw = _safe_read_json(PLAYLIST_FILE)
+    if isinstance(raw, dict) and (
+        _has_encodable_paths(raw.get("favorites"), roots)
+        or _has_encodable_paths(raw.get("skip_paths"), roots)
+    ):
+        name = _migrate_file(
+            "play_list", PLAYLIST_FILE,
+            loader=load_playlist_data,
+            saver=lambda d: save_playlist_data(
+                d["source_paths"], d["favorites"], d["skip_paths"]),
+            signature=_playlist_signature,
+        )
+        if name:
+            converted.append(name)
+
+    raw = _safe_read_json(HISTORY_FILE)
+    if isinstance(raw, dict) and (
+        _has_encodable_paths(raw.get("history"), roots)
+        or _has_encodable_paths(raw.get("play_counts"), roots)
+    ):
+        name = _migrate_file(
+            "play_history", HISTORY_FILE,
+            loader=lambda: load_history_data(roots),
+            saver=lambda d: save_history_data(d["history"], d["play_counts"], roots),
+            signature=_history_signature,
+        )
+        if name:
+            converted.append(name)
+
+    raw = _safe_read_json(CACHE_FILE)
+    if isinstance(raw, dict) and _has_encodable_paths(list(raw.keys()), roots, cache_keys=True):
+        name = _migrate_file(
+            "cache", CACHE_FILE,
+            loader=lambda: load_cache(roots),
+            saver=lambda d: save_cache(d, roots),
+            signature=_cache_signature,
+        )
+        if name:
+            converted.append(name)
+
+    return converted
 
 
 def _parse_old_data_txt_path(path):

@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-APP_VERSION = "0.22.27"
+APP_VERSION = "0.22.30"
 
 TIME_FORMAT_MM_SS = "mm_ss"
 TIME_FORMAT_MM_SS_CC = "mm_ss_cc"
@@ -613,3 +613,6 @@ def read_metadata(track) -> dict | None:
     except Exception as e:
         log(f"[Meta] {path}: {e}", 30)
         return None
+
+
+
