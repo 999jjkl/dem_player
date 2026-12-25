@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 999jjkl
 // dem_audio — Rust playback engine for dem_player (PyO3 extension module).
 //
 // Python keeps the UI and the routing between decoders. This module replaces

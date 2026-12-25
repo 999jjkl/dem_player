@@ -1,0 +1,43 @@
+{
+  "name": "Template",
+  "version": 1,
+  "author": "dem_player",
+  "window": {
+    "width": 900,
+    "height": 600,
+    "resizable": true,
+    "custom_border": true,
+    "irregular": true,
+    "min_size": [
+      720,
+      480
+    ],
+    "controls": {
+      "minimize": true,
+      "maximize": true,
+      "close": true
+    },
+    "always_on_top": false,
+    "opacity": 1.0,
+    "drag": "always"
+  },
+  "background": "rgba(0,0,0,0)",
+  "theme": {
+    "font": "Microsoft YaHei UI",
+    "text": "#F2F2F5",
+    "sub": "rgba(255,255,255,0.62)",
+    "line": "rgba(255,255,255,0.12)",
+    "accent": "app.accent_color"
+  },
+  "hide_mouse": false,
+  "_readme": "Copy this folder, rename it, edit the JSON, then run tools/make_skin_zip.py",
+  "settings": {
+    "background": "rgba(10, 10, 14, 0.985)",
+    "row_height": 40,
+    "row_font": 9.5,
+    "value_font": 9.0,
+    "title_size": 21,
+    "hint_size": 7.5,
+    "accent": "app.accent_color"
+  }
+}

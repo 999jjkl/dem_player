@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 999jjkl
 // pmd2wav — render a PMD .M / .M2 (PC-98 / PC-88) file to a 16-bit stereo WAV.
 //
 // PMDDotNETPlayer has a -D=WAVE option, but in the shipped build it never

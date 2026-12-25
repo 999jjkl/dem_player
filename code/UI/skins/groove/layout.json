@@ -1,0 +1,903 @@
+{
+  "canvas": {
+    "width": 1200,
+    "height": 740
+  },
+  "widgets": [
+    {
+      "id": "nav",
+      "type": "panel",
+      "rect": [
+        0,
+        0,
+        248,
+        654
+      ],
+      "z": 0,
+      "style": {
+        "fill": "#D4E8F8",
+        "border_right": "rgba(0,0,0,0.06)"
+      },
+      "collapsed_rect": [
+        0,
+        0,
+        56,
+        654
+      ]
+    },
+    {
+      "id": "search",
+      "type": "slot",
+      "rect": [
+        12,
+        12,
+        224,
+        32
+      ],
+      "z": 2,
+      "hide_when_collapsed": true
+    },
+    {
+      "id": "nav_library",
+      "type": "button",
+      "rect": [
+        0,
+        56,
+        248,
+        36
+      ],
+      "z": 2,
+      "glyph": "home",
+      "text": "我的音樂",
+      "action": "library",
+      "collapsed_rect": [
+        0,
+        56,
+        56,
+        36
+      ],
+      "hide_text_when_collapsed": true,
+      "style": {
+        "active_bar": "#0078D7"
+      },
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "nav_history",
+      "type": "button",
+      "rect": [
+        0,
+        98,
+        248,
+        36
+      ],
+      "z": 2,
+      "glyph": "clock",
+      "text": "最近播放",
+      "action": "history",
+      "collapsed_rect": [
+        0,
+        98,
+        56,
+        36
+      ],
+      "hide_text_when_collapsed": true,
+      "style": {
+        "active_bar": "#0078D7"
+      },
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "nav_most",
+      "type": "button",
+      "rect": [
+        0,
+        140,
+        248,
+        36
+      ],
+      "z": 2,
+      "glyph": "bars",
+      "text": "最常播放",
+      "action": "most",
+      "collapsed_rect": [
+        0,
+        140,
+        56,
+        36
+      ],
+      "hide_text_when_collapsed": true,
+      "style": {
+        "active_bar": "#0078D7"
+      },
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "nav_all",
+      "type": "button",
+      "rect": [
+        0,
+        182,
+        248,
+        36
+      ],
+      "z": 2,
+      "glyph": "disc",
+      "text": "歌曲",
+      "action": "all",
+      "collapsed_rect": [
+        0,
+        182,
+        56,
+        36
+      ],
+      "hide_text_when_collapsed": true,
+      "style": {
+        "active_bar": "#0078D7"
+      },
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "folders_head",
+      "type": "label",
+      "rect": [
+        16,
+        230,
+        200,
+        16
+      ],
+      "z": 2,
+      "text": "資料夾",
+      "font": {
+        "size": 12
+      },
+      "color": "sub",
+      "hide_when_collapsed": true
+    },
+    {
+      "id": "folders",
+      "type": "slot",
+      "rect": [
+        8,
+        252,
+        232,
+        340
+      ],
+      "z": 2,
+      "hide_when_collapsed": true
+    },
+    {
+      "id": "nav_settings",
+      "type": "button",
+      "rect": [
+        0,
+        608,
+        248,
+        40
+      ],
+      "z": 2,
+      "glyph": "gear",
+      "text": "設定",
+      "action": "settings",
+      "collapsed_rect": [
+        0,
+        608,
+        56,
+        40
+      ],
+      "hide_text_when_collapsed": true,
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "back",
+      "type": "button",
+      "rect": [
+        268,
+        28,
+        28,
+        28
+      ],
+      "z": 3,
+      "glyph": "back",
+      "action": "back",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      },
+      "collapsed_rect": [
+        76,
+        28,
+        28,
+        28
+      ]
+    },
+    {
+      "id": "title",
+      "type": "label",
+      "rect": [
+        304,
+        22,
+        560,
+        42
+      ],
+      "z": 2,
+      "text": "我的音樂",
+      "font": {
+        "size": 28,
+        "weight": 600
+      },
+      "collapsed_rect": [
+        112,
+        22,
+        560,
+        42
+      ]
+    },
+    {
+      "id": "tabs",
+      "type": "slot",
+      "rect": [
+        304,
+        74,
+        420,
+        32
+      ],
+      "z": 2,
+      "collapsed_rect": [
+        112,
+        74,
+        420,
+        32
+      ]
+    },
+    {
+      "id": "sub",
+      "type": "label",
+      "rect": [
+        480,
+        118,
+        420,
+        20
+      ],
+      "z": 2,
+      "text": "",
+      "font": {
+        "size": 13
+      },
+      "color": "sub",
+      "collapsed_rect": [
+        288,
+        118,
+        420,
+        20
+      ]
+    },
+    {
+      "id": "shuffle_all",
+      "type": "button",
+      "rect": [
+        304,
+        114,
+        164,
+        28
+      ],
+      "z": 2,
+      "glyph": "shuffle",
+      "text": "隨機播放",
+      "action": "shuffle",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      },
+      "collapsed_rect": [
+        112,
+        114,
+        164,
+        28
+      ]
+    },
+    {
+      "id": "tiles",
+      "type": "slot",
+      "rect": [
+        292,
+        154,
+        892,
+        488
+      ],
+      "z": 1,
+      "collapsed_rect": [
+        100,
+        154,
+        1084,
+        488
+      ]
+    },
+    {
+      "id": "min",
+      "type": "button",
+      "rect": [
+        1104,
+        6,
+        36,
+        28
+      ],
+      "z": 6,
+      "glyph": "min",
+      "action": "minimize",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "close",
+      "type": "button",
+      "rect": [
+        1144,
+        6,
+        44,
+        28
+      ],
+      "z": 6,
+      "glyph": "close",
+      "action": "close",
+      "sprite": {
+        "image": "close.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "bottom",
+      "type": "panel",
+      "rect": [
+        0,
+        654,
+        1200,
+        86
+      ],
+      "z": 3,
+      "style": {
+        "fill": "#0078D7"
+      }
+    },
+    {
+      "id": "cover",
+      "type": "image",
+      "rect": [
+        16,
+        666,
+        62,
+        62
+      ],
+      "z": 4,
+      "style": {
+        "fill": "rgba(255,255,255,0.18)"
+      }
+    },
+    {
+      "id": "track",
+      "type": "label",
+      "rect": [
+        92,
+        674,
+        300,
+        22
+      ],
+      "z": 4,
+      "text": "",
+      "font": {
+        "size": 14,
+        "weight": 600
+      },
+      "color": "#FFFFFF"
+    },
+    {
+      "id": "meta",
+      "type": "label",
+      "rect": [
+        92,
+        698,
+        300,
+        18
+      ],
+      "z": 4,
+      "text": "",
+      "font": {
+        "size": 12
+      },
+      "color": "rgba(255,255,255,0.85)"
+    },
+    {
+      "id": "repeat",
+      "type": "button",
+      "rect": [
+        456,
+        681,
+        32,
+        32
+      ],
+      "z": 4,
+      "glyph": "repeat",
+      "action": "repeat",
+      "sprite": {
+        "image": "transport.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "prev",
+      "type": "button",
+      "rect": [
+        508,
+        677,
+        36,
+        36
+      ],
+      "z": 4,
+      "glyph": "prev",
+      "action": "prev",
+      "sprite": {
+        "image": "transport.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "play",
+      "type": "button",
+      "rect": [
+        556,
+        669,
+        48,
+        48
+      ],
+      "z": 4,
+      "glyph": "play",
+      "action": "play",
+      "style": {
+        "circle": true
+      }
+    },
+    {
+      "id": "next",
+      "type": "button",
+      "rect": [
+        616,
+        677,
+        36,
+        36
+      ],
+      "z": 4,
+      "glyph": "next",
+      "action": "next",
+      "sprite": {
+        "image": "transport.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "progress",
+      "type": "progress",
+      "rect": [
+        690,
+        680,
+        250,
+        28
+      ],
+      "z": 4,
+      "style": {
+        "bar_height": 4
+      }
+    },
+    {
+      "id": "shuffle",
+      "type": "button",
+      "rect": [
+        956,
+        681,
+        32,
+        32
+      ],
+      "z": 4,
+      "glyph": "shuffle",
+      "action": "shuffle",
+      "sprite": {
+        "image": "transport.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "volume",
+      "type": "volume",
+      "rect": [
+        1000,
+        693,
+        120,
+        6
+      ],
+      "z": 4
+    },
+    {
+      "id": "more",
+      "type": "button",
+      "rect": [
+        1140,
+        681,
+        28,
+        28
+      ],
+      "z": 4,
+      "glyph": "more",
+      "action": "settings",
+      "sprite": {
+        "image": "transport.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    }
+  ]
+}

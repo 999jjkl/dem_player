@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 999jjkl
 // dem_player_setup — per-user installer for dem_player.
 //
 // Why a separate installer instead of "unzip somewhere": the player keeps its

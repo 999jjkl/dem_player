@@ -2,6 +2,9 @@
 name = "dem_audio"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
+description = "dem_player playback engine (cpal + symphonia) as a PyO3 extension"
+repository = "https://github.com/999jjkl/dem_player"
 
 [dependencies]
 cpal = "0.15"

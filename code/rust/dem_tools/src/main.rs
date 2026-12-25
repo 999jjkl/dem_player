@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 999jjkl
 // dem_tools — the file-intelligence half of dem_player, in Rust.
 //
 // Everything here is a pure function over paths: no audio device, no UI, no

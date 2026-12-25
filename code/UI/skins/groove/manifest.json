@@ -1,0 +1,37 @@
+{
+  "name": "Groove",
+  "version": 1,
+  "author": "dem_player",
+  "window": {
+    "width": 1200,
+    "height": 740,
+    "resizable": false,
+    "irregular": true,
+    "drag": "always"
+  },
+  "background": "#FFFFFF",
+  "theme": {
+    "font": "Segoe UI",
+    "text": "#1A1A1A",
+    "sub": "rgba(0,0,0,0.55)",
+    "line": "rgba(0,0,0,0.08)",
+    "accent": "#0078D7"
+  },
+  "hide_mouse": false,
+  "_readme": "Groove Music layout. Powder-blue navigation, white library, #0078D7 playback bar. Labels use Hong Kong Traditional Chinese.",
+  "settings": {
+    "background": "#F7F7F9",
+    "row_height": 44,
+    "row_font": 10.0,
+    "value_font": 9.5,
+    "title_size": 22,
+    "hint_size": 8.0
+  },
+  "strings": {
+    "songs": "歌曲",
+    "albums": "專輯",
+    "items": "{count} 首",
+    "sort": "排序：名稱",
+    "settings": "設定"
+  }
+}

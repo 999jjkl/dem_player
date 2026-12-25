@@ -2,6 +2,9 @@
 name = "dem_tools"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
+description = "dem_player file tools: duration probing, folder scan, CUE and M3U parsing"
+repository = "https://github.com/999jjkl/dem_player"
 
 [dependencies]
 encoding_rs = "0.8.44"

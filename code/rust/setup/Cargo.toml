@@ -2,6 +2,9 @@
 name = "dem_player_setup"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
+description = "dem_player per-user Windows installer"
+repository = "https://github.com/999jjkl/dem_player"
 
 [dependencies]
 dirs = "7.0.0"

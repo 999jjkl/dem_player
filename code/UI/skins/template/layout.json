@@ -1,0 +1,913 @@
+{
+  "canvas": {
+    "width": 900,
+    "height": 600
+  },
+  "widgets": [
+    {
+      "id": "nav",
+      "type": "panel",
+      "rect": [
+        0,
+        0,
+        232,
+        512
+      ],
+      "z": 0,
+      "style": {
+        "fill": "rgba(8,8,11,0.66)",
+        "border_right": "rgba(255,255,255,0.08)"
+      },
+      "collapsed_rect": [
+        0,
+        0,
+        56,
+        512
+      ]
+    },
+    {
+      "id": "brand",
+      "type": "label",
+      "rect": [
+        16,
+        16,
+        150,
+        24
+      ],
+      "z": 2,
+      "text": "dem_player",
+      "font": {
+        "size": 13,
+        "weight": 600
+      },
+      "hide_when_collapsed": true
+    },
+    {
+      "id": "nav_library",
+      "type": "button",
+      "rect": [
+        8,
+        52,
+        216,
+        36
+      ],
+      "z": 2,
+      "glyph": "home",
+      "text": "Library",
+      "action": "nav.library",
+      "collapsed_rect": [
+        0,
+        52,
+        56,
+        36
+      ],
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "nav_history",
+      "type": "button",
+      "rect": [
+        8,
+        90,
+        216,
+        36
+      ],
+      "z": 2,
+      "glyph": "clock",
+      "text": "History",
+      "action": "nav.history",
+      "collapsed_rect": [
+        0,
+        90,
+        56,
+        36
+      ],
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "nav_most",
+      "type": "button",
+      "rect": [
+        8,
+        128,
+        216,
+        36
+      ],
+      "z": 2,
+      "glyph": "bars",
+      "text": "Most Played",
+      "action": "nav.most",
+      "collapsed_rect": [
+        0,
+        128,
+        56,
+        36
+      ],
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "nav_all",
+      "type": "button",
+      "rect": [
+        8,
+        166,
+        216,
+        36
+      ],
+      "z": 2,
+      "glyph": "disc",
+      "text": "All Songs",
+      "action": "nav.all",
+      "collapsed_rect": [
+        0,
+        166,
+        56,
+        36
+      ],
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "folders_head",
+      "type": "label",
+      "rect": [
+        16,
+        214,
+        90,
+        14
+      ],
+      "z": 2,
+      "text": "FOLDERS",
+      "font": {
+        "size": 6.5
+      },
+      "color": "sub",
+      "hide_when_collapsed": true
+    },
+    {
+      "id": "folders",
+      "type": "slot",
+      "rect": [
+        8,
+        232,
+        216,
+        176
+      ],
+      "z": 2,
+      "hide_when_collapsed": true
+    },
+    {
+      "id": "nav_settings",
+      "type": "button",
+      "rect": [
+        8,
+        464,
+        216,
+        34
+      ],
+      "z": 2,
+      "glyph": "gear",
+      "text": "Settings",
+      "action": "ui.toggleSettings",
+      "collapsed_rect": [
+        0,
+        464,
+        56,
+        34
+      ],
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "title",
+      "type": "label",
+      "rect": [
+        270,
+        12,
+        342,
+        44
+      ],
+      "z": 2,
+      "text": "Library",
+      "font": {
+        "size": 24,
+        "weight": 600
+      },
+      "collapsed_rect": [
+        94,
+        12,
+        342,
+        44
+      ]
+    },
+    {
+      "id": "back",
+      "type": "button",
+      "rect": [
+        236,
+        20,
+        28,
+        28
+      ],
+      "z": 2,
+      "glyph": "back",
+      "action": "ui.back",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      },
+      "collapsed_rect": [
+        60,
+        20,
+        28,
+        28
+      ]
+    },
+    {
+      "id": "search",
+      "type": "slot",
+      "rect": [
+        626,
+        22,
+        170,
+        30
+      ],
+      "z": 2
+    },
+    {
+      "id": "min",
+      "type": "button",
+      "rect": [
+        802,
+        22,
+        24,
+        24
+      ],
+      "z": 2,
+      "glyph": "min",
+      "action": "app.minimize",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "close",
+      "type": "button",
+      "rect": [
+        830,
+        22,
+        24,
+        24
+      ],
+      "z": 2,
+      "glyph": "close",
+      "action": "app.close",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "tabs",
+      "type": "slot",
+      "rect": [
+        264,
+        64,
+        330,
+        30
+      ],
+      "z": 2,
+      "collapsed_rect": [
+        88,
+        64,
+        330,
+        30
+      ]
+    },
+    {
+      "id": "sub",
+      "type": "label",
+      "rect": [
+        264,
+        98,
+        330,
+        18
+      ],
+      "z": 2,
+      "text": "",
+      "font": {
+        "size": 8
+      },
+      "color": "sub",
+      "collapsed_rect": [
+        88,
+        98,
+        330,
+        18
+      ]
+    },
+    {
+      "id": "tiles",
+      "type": "slot",
+      "rect": [
+        250,
+        122,
+        632,
+        384
+      ],
+      "z": 1,
+      "collapsed_rect": [
+        74,
+        122,
+        808,
+        384
+      ]
+    },
+    {
+      "id": "bottom",
+      "type": "panel",
+      "rect": [
+        0,
+        512,
+        900,
+        88
+      ],
+      "z": 3,
+      "style": {
+        "fill": "rgba(7,7,10,0.72)",
+        "border_top": "rgba(255,255,255,0.10)"
+      }
+    },
+    {
+      "id": "cover",
+      "type": "image",
+      "rect": [
+        14,
+        524,
+        64,
+        64
+      ],
+      "z": 4,
+      "style": {
+        "fill": "rgba(255,255,255,0.05)"
+      }
+    },
+    {
+      "id": "track",
+      "type": "label",
+      "rect": [
+        88,
+        532,
+        250,
+        22
+      ],
+      "z": 4,
+      "text": "{title}",
+      "font": {
+        "size": 10,
+        "weight": 600
+      }
+    },
+    {
+      "id": "meta",
+      "type": "label",
+      "rect": [
+        88,
+        556,
+        280,
+        16
+      ],
+      "z": 4,
+      "text": "{meta}",
+      "font": {
+        "size": 7.5
+      },
+      "color": "sub"
+    },
+    {
+      "id": "shuffle",
+      "type": "button",
+      "rect": [
+        396,
+        532,
+        24,
+        24
+      ],
+      "z": 4,
+      "glyph": "shuffle",
+      "action": "player.shuffle",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "prev",
+      "type": "button",
+      "rect": [
+        424,
+        528,
+        28,
+        28
+      ],
+      "z": 4,
+      "glyph": "prev",
+      "action": "player.prev",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "play",
+      "type": "button",
+      "rect": [
+        458,
+        524,
+        36,
+        36
+      ],
+      "z": 4,
+      "glyph": "play",
+      "action": "player.togglePlay",
+      "style": {
+        "circle": true
+      },
+      "dynamic": "playpause"
+    },
+    {
+      "id": "next",
+      "type": "button",
+      "rect": [
+        500,
+        528,
+        28,
+        28
+      ],
+      "z": 4,
+      "glyph": "next",
+      "action": "player.next",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "repeat",
+      "type": "button",
+      "rect": [
+        534,
+        532,
+        24,
+        24
+      ],
+      "z": 4,
+      "glyph": "repeat",
+      "action": "player.repeat",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "progress",
+      "type": "progress",
+      "rect": [
+        580,
+        540,
+        180,
+        20
+      ],
+      "z": 4,
+      "style": {
+        "bar_height": 4
+      }
+    },
+    {
+      "id": "volume",
+      "type": "volume",
+      "rect": [
+        790,
+        548,
+        76,
+        4
+      ],
+      "z": 4
+    },
+    {
+      "id": "more",
+      "type": "button",
+      "rect": [
+        872,
+        530,
+        20,
+        20
+      ],
+      "z": 4,
+      "glyph": "more",
+      "action": "ui.toggleSettings",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "max",
+      "type": "button",
+      "rect": [
+        774,
+        22,
+        24,
+        24
+      ],
+      "z": 2,
+      "glyph": "max",
+      "action": "app.maximize",
+      "sprite": {
+        "image": "buttons.png",
+        "frames": {
+          "normal": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "hover": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "pressed": [
+            0,
+            48,
+            24,
+            24
+          ],
+          "disabled": [
+            0,
+            72,
+            24,
+            24
+          ]
+        }
+      }
+    },
+    {
+      "id": "visualizer",
+      "type": "visualizer",
+      "rect": [
+        16,
+        416,
+        200,
+        34
+      ],
+      "z": 2,
+      "hide_when_collapsed": true,
+      "style": {
+        "mode": "bars",
+        "bars": 24,
+        "gap": 2
+      }
+    }
+  ]
+}

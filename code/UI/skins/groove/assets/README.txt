@@ -1,0 +1,1 @@
+buttons.png nav hover\ntransport.png bar hover\nclose.png red hover\n24x24 frames, rows: normal, hover, pressed, disabled\n
