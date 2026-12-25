@@ -1,3 +1,4 @@
+#for android 
 import socket
 import struct
 import hashlib
