@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 999jjkl
 """rusttools.py — the Rust helper (`dem_tools.exe`) with a Python fallback.
 
 dem_tools does the file work that used to sit on the UI thread: bulk duration

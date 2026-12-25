@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 999jjkl
 """converters.py — Furnace / ASAP / ZXTune / PC-98 MML → WAV, plus ConversionThread."""
 from __future__ import annotations
 

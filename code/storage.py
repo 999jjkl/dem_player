@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 999jjkl
 """storage.py — settings / playlist / history / cache as .dpj, plus legacy migrate."""
 from __future__ import annotations
 
@@ -80,6 +82,7 @@ DEFAULT_SETTINGS = {
     "show_advanced_audio": False,
     "engine_mode": "auto",
     "custom_themes": [],
+    "ui_style": "classic",
 }
 
 
@@ -319,6 +322,10 @@ def load_settings():
         data["output_device_3"] = no_dev if d3 is None else str(d3)
     data.pop("output_count", None)
     data["show_track_meta"] = bool(data.get("show_track_meta", True))
+    if data.get("ui_style") == "modern":
+        data["ui_style"] = "groove"
+    if data.get("ui_style") not in ("classic", "groove"):
+        data["ui_style"] = "classic"
     return data
 
 

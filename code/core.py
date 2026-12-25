@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 999jjkl
 """core.py — path helpers, logging, CUE/M3U, metadata, Windows extras.
 
 No project-module imports. Optional: mutagen.
@@ -12,7 +14,7 @@ import threading
 import time
 import traceback
 
-APP_VERSION = "0.22.30"
+APP_VERSION = "0.22.43"
 
 TIME_FORMAT_MM_SS = "mm_ss"
 TIME_FORMAT_MM_SS_CC = "mm_ss_cc"
@@ -613,6 +615,7 @@ def read_metadata(track) -> dict | None:
     except Exception as e:
         log(f"[Meta] {path}: {e}", 30)
         return None
+
 
 
 

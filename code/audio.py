@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 999jjkl
 """audio.py — playback backends (miniaudio / FFmpeg / libopenmpt / FluidSynth)."""
 from __future__ import annotations
 
@@ -2378,6 +2380,83 @@ class AudioEngine:
         if not self._backend:
             return 0.0, 0.0
         return self._backend.get_level()
+
+    def get_spectrum(self, bars=32):
+        """Normalized 0..1 magnitudes for visualizers.
+
+        Uses a real FFT of the backend's PCM chunk when numpy is available,
+        otherwise spreads the three RMS bands (bass / mid / treble).
+        """
+        try:
+            bars = max(4, min(128, int(bars)))
+        except (TypeError, ValueError):
+            bars = 32
+        np = _numpy()
+        if np is None:
+            return self._spectrum_from_bands(bars, None)
+        chunk = getattr(self._backend, "_pcm_chunk", None) if self._backend else None
+        if chunk is None:
+            return self._spectrum_from_bands(bars, np)
+        try:
+            arr = np.asarray(chunk, dtype=np.float32).reshape(-1)
+        except Exception:
+            return self._spectrum_from_bands(bars, np)
+        if arr.size < 256:
+            return self._spectrum_from_bands(bars, np)
+        typecode = getattr(self._backend, "_samp_type", "h") or "h"
+        if typecode == "B":
+            arr = (arr - 128.0) / 128.0
+        elif typecode == "i":
+            arr = arr / 2147483648.0
+        else:
+            arr = arr / 32768.0
+        try:
+            window = np.hanning(arr.size).astype(np.float32)
+            spectrum = np.abs(np.fft.rfft(arr * window))
+            rate = float(getattr(self._backend, "_sample_rate", 44100) or 44100)
+            freqs = np.fft.rfftfreq(arr.size, 1.0 / rate)
+            edges = np.geomspace(40.0, min(16000.0, rate / 2.0 - 1), bars + 1)
+            out = np.zeros(bars, dtype=np.float32)
+            for i in range(bars):
+                mask = (freqs >= edges[i]) & (freqs < edges[i + 1])
+                if mask.any():
+                    out[i] = float(spectrum[mask].mean())
+            peak = float(out.max())
+            if peak > 1e-9:
+                out = out / peak
+            out = np.power(np.clip(out, 0.0, 1.0), 0.5)
+        except Exception:
+            return self._spectrum_from_bands(bars, np)
+        return self._smooth_spectrum(out, np)
+
+    def _spectrum_from_bands(self, bars, np):
+        b, m, t = self.get_spectrum_bands()
+        if np is None:
+            return [max(0.0, min(1.0, float(v) * 6.0)) for v in (b, m, t)]
+        positions = np.linspace(0.0, 1.0, bars)
+        out = np.interp(positions, [0.0, 0.5, 1.0], [b, m, t]).astype(np.float32)
+        # the RMS bands are quiet on most material; lift them so a visualizer
+        # shows something without a manual gain control, and give the curve a
+        # falling profile so it reads as a spectrum instead of a solid block
+        out = out * np.linspace(1.0, 0.35, bars).astype(np.float32)
+        return self._smooth_spectrum(out, np)
+
+    def _smooth_spectrum(self, values, np):
+        try:
+            arr = np.asarray(values, dtype=np.float32)
+            peak = float(np.max(arr)) if arr.size else 0.0
+            held = max(peak, float(getattr(self, "_spectrum_peak", 0.0)) * 0.92)
+            self._spectrum_peak = held
+            norm = np.clip(arr / max(1e-6, held), 0.0, 1.0) ** 0.8
+            old = getattr(self, "_spectrum_cache", None)
+            if old is None or old.size != norm.size:
+                smoothed = norm
+            else:
+                smoothed = old * 0.55 + norm * 0.45
+            self._spectrum_cache = smoothed
+            return [float(v) for v in smoothed]
+        except Exception:
+            return [float(v) for v in values]
 
     def get_spectrum_bands(self):
         if not self._backend or not hasattr(self._backend, "get_spectrum_bands"):

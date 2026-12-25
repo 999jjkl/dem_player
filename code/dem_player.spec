@@ -44,6 +44,10 @@ hidden += [
     "audio",
     "converters",
     "rusttools",
+    "UI",
+    "UI.GrooveUI",
+    "UI.ClassicUI",
+    "UI.skin",
 ]
 
 for name in ("font.ttf", "FPT.ico", "Background.png", "background.png"):

@@ -1,4 +1,6 @@
-"""dem_player 0.22.30 — PySide6 UI. Playback via audio.AudioEngine."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 999jjkl
+"""dem_player 0.22.43 — PySide6 UI. Playback via audio.AudioEngine."""
 import sys
 import os
 import shutil
@@ -22,6 +24,14 @@ from PySide6.QtGui import (
     QPixmap, QIcon, QAction, QGuiApplication, QTextCursor, QTextCharFormat,
     QImageReader
 )
+
+_WINDOWS = []
+_HUB = None
+
+
+def _set_hub(hub):
+    global _HUB
+    _HUB = hub
 
 from core import (
     APP_VERSION, TIME_FORMAT_MM_SS, TIME_FORMAT_MM_SS_CC,
@@ -798,6 +808,22 @@ class MusicRoom(QMainWindow):
         self.play_counts = history_data["play_counts"]
 
         self.current_theme_index = settings.get("theme_index", 0)
+        self.skin_name = str(settings.get("skin_name") or "Groove")
+        self.ui_style = settings.get("ui_style", "classic")
+        if self.ui_style not in ("classic", "groove"):
+            self.ui_style = "classic"
+        self._ui_fallback = False
+        if self.ui_style == "groove":
+            try:
+                from UI import GrooveUI
+                if not GrooveUI.available(self):
+                    log("[UI] Groove skin missing, using classic", 30)
+                    self.ui_style = "classic"
+                    self._ui_fallback = True
+            except Exception as exc:
+                log(f"[UI] Groove unavailable ({exc}), using classic", 30)
+                self.ui_style = "classic"
+                self._ui_fallback = True
         self.show_play_counts = settings.get("show_play_counts", True)
         log_enabled = settings.get("log_enabled", True)
         self.show_duration = settings.get("show_duration", True)
@@ -961,35 +987,16 @@ class MusicRoom(QMainWindow):
 
         # --- end-of-track tracking (fix for PySide6) ---
         self._media_end_handled = False
+        self.ui_hides_cursor = True
+        self.ui_drag_mode = "always"
+        self._drag_press_ok = False
 
         try:
             self.build_ui()
         except Exception as e:
             log(f"build_ui CRASHED: {e}\n{traceback.format_exc()}", 40)
 
-        try:
-            self.apply_theme()
-        except Exception as e:
-            log(f"apply_theme failed: {e}", 40)
-
-        self.audio_level_frame.setVisible(self.show_audio_level)
-        self.text_eq.fix_widths(self.dos_font)
-        self.text_eq.set_mode(self.audio_level_mode)
-        self.cover_label.setVisible(False)
-        self.loop_label.setText(f"Loop: {self.loop_mode_names[self.loop_mode]}")
-
-        self.setMouseTracking(True)
-        self.file_list.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.settings_list.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.search_input.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.progress_text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.volume_text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        for lbl in self.findChildren(QLabel):
-            if lbl not in (self.min_btn, self.close_btn):
-                lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-        self.volume_text.setValue(self.initial_volume)
-        self.update_volume_to_actual()
+        self._after_build()
 
         # Tray
         self.tray_icon = QSystemTrayIcon(self)
@@ -1014,6 +1021,12 @@ class MusicRoom(QMainWindow):
         self.tray_icon.setContextMenu(self.tray_menu)
         self.tray_icon.activated.connect(lambda reason: None)
         self.tray_icon.show()
+
+        if getattr(self, "_ui_fallback", False):
+            try:
+                self._save_settings()
+            except Exception:
+                pass
 
         try:
             self.show_source_list()
@@ -1156,6 +1169,8 @@ class MusicRoom(QMainWindow):
             "always_on_top": self.is_always_on_top,
             "allow_screensaver": bool(getattr(self, "allow_screensaver", False)),
             "time_format": self.time_format,
+            "ui_style": self.ui_style,
+            "skin_name": self.skin_name,
             "output_device": self._keep_device(getattr(self, "output_device", "")),
             "out_rate": int(getattr(self, "out_rate", 44100)),
             "out_bits": int(getattr(self, "out_bits", 16)),
@@ -1210,16 +1225,31 @@ class MusicRoom(QMainWindow):
         return self.window_mode == 1 or self.isFullScreen() or self.isMaximized()
 
     def mousePressEvent(self, event):
+        try:
+            self._bring_to_front()
+        except Exception:
+            pass
         if self._window_drag_blocked():
             self._drag_started = False
+            self._drag_press_ok = False
             super().mousePressEvent(event)
             return
-        if event.position().y() < 40 and event.button() == Qt.MouseButton.LeftButton:
+        # drag modes: "always" (any empty area), "top" (top 40 px),
+        # "settings" (only while the settings page is open), "never"
+        mode = self.ui_drag_mode
+        allowed = (mode in ("always", "top")
+                   or (mode == "settings" and self.show_settings))
+        in_handle = (mode in ("always", "settings")
+                     or event.position().y() < 40)
+        if (allowed and in_handle
+                and event.button() == Qt.MouseButton.LeftButton):
             self._drag_press_pos = event.globalPosition().toPoint()
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self._drag_started = False
+            self._drag_press_ok = True
             event.accept()
         else:
+            self._drag_press_ok = False
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -1227,7 +1257,7 @@ class MusicRoom(QMainWindow):
             if self.drag_frame is not None:
                 self.drag_frame.hide()
             self._drag_started = False
-            if event.position().y() < 40:
+            if event.position().y() < 40 or not self.ui_hides_cursor:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
             else:
                 self.setCursor(Qt.CursorShape.BlankCursor)
@@ -1240,7 +1270,7 @@ class MusicRoom(QMainWindow):
             event.accept()
             return
 
-        if (event.buttons() & Qt.MouseButton.LeftButton) and event.position().y() < 40:
+        if (event.buttons() & Qt.MouseButton.LeftButton) and self._drag_press_ok:
             delta = event.globalPosition().toPoint() - self._drag_press_pos
             if abs(delta.x()) > 3 or abs(delta.y()) > 3:
                 self._drag_started = True
@@ -1254,7 +1284,7 @@ class MusicRoom(QMainWindow):
                 event.accept()
                 return
 
-        if event.position().y() < 40:
+        if event.position().y() < 40 or not self.ui_hides_cursor:
             self.setCursor(Qt.CursorShape.ArrowCursor)
         else:
             self.setCursor(Qt.CursorShape.BlankCursor)
@@ -1271,183 +1301,110 @@ class MusicRoom(QMainWindow):
             self.drag_frame.hide()
             self.move(target)
             self._drag_started = False
+            try:
+                self._bring_to_front()
+            except Exception:
+                pass
             event.accept()
             return
         self._drag_started = False
+        self._drag_press_ok = False
         super().mouseReleaseEvent(event)
 
     # ================== UI ==================
     def build_ui(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        central.setObjectName("MainPlayerFrame")
-        self.setAcceptDrops(True)
-
-        main_layout = QHBoxLayout(central)
-        main_layout.setContentsMargins(8, 8, 8, 8)
-        main_layout.setSpacing(8)
-
-        self.left_frame = QFrame()
-        left_layout = QVBoxLayout(self.left_frame)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(0)
-
-        self.left_stack = QStackedWidget()
-        self.left_stack.setFont(self.dos_font)
-        self.left_stack.setStyleSheet("background: transparent;")
-
-        self.file_page = QWidget()
-        file_layout = QVBoxLayout(self.file_page)
-        file_layout.setContentsMargins(2, 2, 2, 2)
-        file_layout.setSpacing(2)
-        self.browser_label = QLabel("FILE BROWSER")
-        self.browser_label.setFont(self.dos_font)
-        file_layout.addWidget(self.browser_label)
-        self.file_list = QListWidget()
-        self.file_list.setFont(self.dos_font)
-        self.file_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
-        self.file_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        file_layout.addWidget(self.file_list)
-        self.path_label = QLabel("-")
-        self.path_label.setFont(self.dos_font)
-        self.path_label.setStyleSheet("border: none; padding: 2px;")
-        file_layout.addWidget(self.path_label)
-        self.file_page.setStyleSheet("background: transparent;")
-        self.left_stack.addWidget(self.file_page)
-
-        self.settings_page = QWidget()
-        settings_layout = QVBoxLayout(self.settings_page)
-        settings_layout.setContentsMargins(4, 8, 4, 8)
-        settings_layout.setSpacing(6)
-        title_label = QLabel("SETTING")
-        title_label.setFont(self.dos_font)
-        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        settings_layout.addWidget(title_label)
-        self.settings_list = QListWidget()
-        self.settings_list.setFont(self.dos_font)
-        self.settings_list.itemActivated.connect(self.on_setting_selected)
-        settings_layout.addWidget(self.settings_list)
-        self.settings_page.setStyleSheet("background: transparent;")
-        self.left_stack.addWidget(self.settings_page)
-
-        left_layout.addWidget(self.left_stack)
-        main_layout.addWidget(self.left_frame, 2)
-
-        right_outer_layout = QVBoxLayout()
-        right_outer_layout.setContentsMargins(0, 0, 0, 0)
-        right_outer_layout.setSpacing(0)
-
-        btn_layout = QHBoxLayout()
-        btn_layout.addStretch()
-        self.min_btn = QPushButton("-")
-        self.close_btn = QPushButton("X")
-        for btn in (self.min_btn, self.close_btn):
-            btn.setFixedSize(24, 24)
-            btn.setFont(QFont("Courier New", UI_FONT_PT, QFont.Weight.Bold))
-            btn.setStyleSheet(f"color: {self.accent_color}; background: transparent; border: 1px solid {self.accent_color};")
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.min_btn.clicked.connect(self.minimize_to_tray)
-        self.close_btn.clicked.connect(self.close)
-        btn_layout.addWidget(self.min_btn)
-        btn_layout.addWidget(self.close_btn)
-        right_outer_layout.addLayout(btn_layout)
-
-        self.right_frame = QFrame()
-        self.right_frame.setObjectName("RightPanel")
-        right_layout = QVBoxLayout(self.right_frame)
-        right_layout.setContentsMargins(4, 4, 4, 4)
-        right_layout.setSpacing(5)
-
-        track_title_row = QHBoxLayout()
-        track_label = QLabel("Track:")
-        track_label.setFont(self.dos_font)
-        track_title_row.addWidget(track_label)
-        self.track_title = ScrollingLabel("------------------------")
-        self.track_title.setFont(self.dos_font)
-        self.track_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        track_title_row.addWidget(self.track_title, 1)
-        right_layout.addLayout(track_title_row)
-
-        self.meta_label = QLabel("Artist: -   Album: -   Track#: -")
-        self.meta_label.setFont(self.dos_font)
-        right_layout.addWidget(self.meta_label)
-
-        self.progress_text = TextBar(max_val=1000, bar_length=30, show_percent=False)
-        self.progress_text.setFont(self.dos_font)
-        right_layout.addWidget(self.progress_text)
-
-        self.status_frame = QFrame()
-        status_loop_layout = QHBoxLayout(self.status_frame)
-        status_loop_layout.setContentsMargins(4, 2, 4, 2)
-        self.track_status = QLabel("Stopped")
-        self.track_status.setFont(self.dos_font)
-        status_loop_layout.addWidget(self.track_status)
-        status_loop_layout.addStretch()
-        self.loop_label = QLabel("Loop: OFF")
-        self.loop_label.setFont(self.dos_font)
-        status_loop_layout.addWidget(self.loop_label)
-        right_layout.addWidget(self.status_frame)
-
-        self.volume_text = TextBar(max_val=100, bar_length=20, show_percent=True)
-        self.volume_text.prefix = "Volume (F2/F3)"
-        self.volume_text.setFont(self.dos_font)
-        right_layout.addWidget(self.volume_text)
-
-        self.audio_level_frame = QFrame()
-        audio_level_layout = QVBoxLayout(self.audio_level_frame)
-        audio_level_layout.setContentsMargins(0, 0, 0, 0)
-        self.audio_level_title = QLabel("Audio Level:")
-        self.audio_level_title.setFont(self.dos_font)
-        audio_level_layout.addWidget(self.audio_level_title)
-        self.text_eq = TextEQWidget(self, accent_color=self.accent_color)
-        audio_level_layout.addWidget(self.text_eq)
-        right_layout.addWidget(self.audio_level_frame)
-
-        self.keys_label = QLabel(
-            "Keys:\n"
-            "[↑/↓] Nav  [ENTER] Open  [BS] Back\n"
-            "[F1] Pause  [F2/F3] Vol  [F4] Hide\n"
-            "[F5] Loop  [F6] Mode  [F7] Settings\n"
-            "[F8] Search [F9] Favs  [F10] Dur  [F11] Skip  [Esc] Reset"
-        )
-        self.keys_label.setFont(self.dos_font)
-        self.keys_label.setWordWrap(False)
-        right_layout.addWidget(self.keys_label)
-
-        self.search_frame = QFrame()
-        search_layout = QHBoxLayout(self.search_frame)
-        search_layout.setContentsMargins(4, 4, 4, 4)
-        search_label = QLabel("search:")
-        search_label.setFont(self.dos_font)
-        self.search_input = QLineEdit()
-        self.search_input.setFont(self.dos_font)
-        self.search_input.setPlaceholderText("...")
-        self.search_input.returnPressed.connect(self.do_search)
-        search_layout.addWidget(search_label)
-        search_layout.addWidget(self.search_input)
-        right_layout.addWidget(self.search_frame)
-
-        self.mini_keys_label = QLabel("[F6] Mode  [F7] Settings  [F8] Search  [F9] Favs  [Esc] Reset")
-        self.mini_keys_label.setFont(self.dos_font)
-        self.mini_keys_label.setVisible(False)
-        right_layout.addWidget(self.mini_keys_label)
-
-        self.cover_label = QLabel()
-        self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover_label.setMinimumHeight(120)
-        self.cover_label.setMaximumHeight(180)
-        self.cover_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.cover_label.setStyleSheet("background-color: transparent; border: none;")
-        self.cover_label.setScaledContents(True)
-        right_layout.addWidget(self.cover_label)
-
-        self.right_stretch_item = right_layout.addStretch()
-        right_outer_layout.addWidget(self.right_frame)
-        main_layout.addLayout(right_outer_layout, 1)
-
-        self.left_stack.setCurrentIndex(0)
+        """Build the layout of the current style: classic (DOS) or groove."""
+        old = self.centralWidget()
+        if old is not None:
+            old.setParent(None)
+            old.deleteLater()
+        if getattr(self, "bios_root", None) is not None:
+            self.bios_root.setParent(None)
+            self.bios_root.deleteLater()
+            self.bios_root = None
+        self.setStyleSheet("")
+        if self.ui_style == "groove":
+            from UI import GrooveUI
+            GrooveUI.build(self)
+        else:
+            self._build_classic_ui()
         self._build_bios_overlay()
         self.apply_background_image()
+
+    def _after_build(self):
+        """Wiring that both layouts need, and that a style switch must redo."""
+        try:
+            self.apply_theme()
+        except Exception as e:
+            log(f"apply_theme failed: {e}", 40)
+
+        self.audio_level_frame.setVisible(self.show_audio_level)
+        self.text_eq.fix_widths(self.dos_font)
+        self.text_eq.set_mode(self.audio_level_mode)
+        self.cover_label.setVisible(False)
+        self.loop_label.setText(f"Loop: {self.loop_mode_names[self.loop_mode]}")
+
+        self.setMouseTracking(True)
+        if self.ui_style == "groove":
+            # the skin decides: manifest.json "hide_mouse" and "drag"
+            skin = getattr(self, "groove_skin", None)
+            self.ui_hides_cursor = bool(getattr(skin, "hide_mouse", False))
+            self.ui_drag_mode = str(getattr(skin, "drag_mode", "settings"))
+        else:
+            self.ui_hides_cursor = True
+            self.ui_drag_mode = "always"
+        # The groove layout is clickable (tiles, rail, search); classic stays
+        # keyboard-only and lets the mouse drag the window.
+        interactive = self.ui_style == "groove"
+        self.file_list.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not interactive)
+        self.settings_list.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not interactive)
+        self.search_input.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not interactive)
+        self.progress_text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.volume_text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        for lbl in self.findChildren(QLabel):
+            if lbl not in (self.min_btn, self.close_btn):
+                lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+        self.volume_text.setValue(self.initial_volume)
+        self.update_volume_to_actual()
+
+    def rebuild_ui(self):
+        """Switch layout style without stopping playback."""
+        self.build_ui()
+        self._after_build()
+        if self.show_settings:
+            if self.ui_style == "groove":
+                from UI import GrooveUI
+                GrooveUI.place_settings(self)
+                self.groove_settings_root.show()
+                self.groove_settings_root.raise_()
+                GrooveUI.refresh_settings_tabs(self)
+            else:
+                self._place_bios()
+                self.bios_root.show()
+                self.bios_root.raise_()
+            self.update_settings_list()
+        try:
+            if self.current_dir is None:
+                self.show_source_list()
+            else:
+                self.refresh_current_directory()
+        except Exception as e:
+            log(f"[UI] rebuild list failed: {e}", 40)
+        self.update_now_playing_marker()
+        self.file_list.setFocus()
+        if not self.show_settings:
+            try:
+                self.set_normal_mode()
+            except Exception as exc:
+                log(f"[UI] normal mode after rebuild failed: {exc}", 30)
+
+    def _build_classic_ui(self):
+        from UI import ClassicUI
+        ClassicUI.build(self)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -1491,6 +1448,21 @@ class MusicRoom(QMainWindow):
             if self.bg_pixmap is None:
                 self.background_mode = "solid"
 
+        if self.ui_style == "groove":
+            # The Groove stylesheet paints the rail/panels/root; do not set a
+            # central-widget stylesheet here or it overrides all of them.
+            translucent = self.background_mode in ("transparent", "aero", "image")
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, translucent)
+            self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground,
+                              self.background_mode == "aero")
+            central = self.centralWidget()
+            if central is not None:
+                central.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                central.setAutoFillBackground(False)
+            self.update()
+            QTimer.singleShot(0, self._apply_aero_blur)
+            return
+
         if self.background_mode == "transparent":
             # 0.20: Qt alpha only. Half-black sheet, desktop shows through, no DWM blur.
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -1524,7 +1496,7 @@ class MusicRoom(QMainWindow):
             elif mode == "transparent":
                 apply_window_blur(self.winId(), False, kind="qt")
                 self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-                if self.centralWidget() is not None:
+                if self.centralWidget() is not None and self.ui_style != "groove":
                     self.centralWidget().setStyleSheet("background-color: rgba(0, 0, 0, 0.5);")
             else:
                 apply_window_blur(self.winId(), False, kind="off")
@@ -1541,6 +1513,10 @@ class MusicRoom(QMainWindow):
         super().resizeEvent(event)
         if getattr(self, "bios_root", None) is not None and self.bios_root.isVisible():
             self._place_bios()
+        root = getattr(self, "groove_settings_root", None)
+        if root is not None and root.isVisible():
+            from UI import GrooveUI
+            GrooveUI.place_settings(self)
 
     # ================== SETTINGS UI ==================
 
@@ -1573,6 +1549,7 @@ class MusicRoom(QMainWindow):
         lay.addWidget(self.bios_page_label)
         self.settings_list.setParent(self.bios_root)
         self.settings_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.settings_list.show()
         lay.addWidget(self.settings_list, 1)
         self.bios_hint = QLabel("←/→ Page    ↑/↓ Move    Enter    Esc/F7 Back")
         self.bios_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1626,6 +1603,33 @@ class MusicRoom(QMainWindow):
         self.bios_editor_list.installEventFilter(self)
         self._block_setting_mouse(self.bios_root)
 
+    def _settings_ui(self):
+        """The settings widgets of the active layout (Groove has its own)."""
+        if (self.ui_style == "groove"
+                and getattr(self, "groove_settings_list", None) is not None):
+            return {
+                "list": self.groove_settings_list,
+                "page_label": None,
+                "editor": self.groove_editor,
+                "editor_list": self.groove_editor_list,
+                "editor_title": self.groove_editor_title,
+                "editor_hint": self.groove_editor_hint,
+                "editor_text": self.groove_editor_text,
+                "root": self.groove_settings_root,
+                "groove": True,
+            }
+        return {
+            "list": self.settings_list,
+            "page_label": self.bios_page_label,
+            "editor": self.bios_editor,
+            "editor_list": self.bios_editor_list,
+            "editor_title": self.bios_editor_title,
+            "editor_hint": self.bios_editor_hint,
+            "editor_text": self.bios_text,
+            "root": getattr(self, "bios_root", None),
+            "groove": False,
+        }
+
     def _style_bios(self):
         if getattr(self, "bios_root", None) is None:
             return
@@ -1656,22 +1660,28 @@ class MusicRoom(QMainWindow):
             self._place_bios_editor()
 
     def _place_bios_editor(self):
-        host = self.bios_root
+        ui = self._settings_ui()
+        host = ui["root"]
+        editor = ui["editor"]
+        if host is None or editor is None:
+            return
         w = min(560, max(280, host.width() - 80))
         h = min(420, max(220, host.height() - 80))
-        self.bios_editor.setGeometry((host.width() - w) // 2, (host.height() - h) // 2, w, h)
-        self.bios_editor.raise_()
+        editor.setGeometry((host.width() - w) // 2, (host.height() - h) // 2, w, h)
+        editor.raise_()
 
     def _close_bios_editor(self):
-        if getattr(self, "bios_editor", None) is None:
+        ui = self._settings_ui()
+        if ui["editor"] is None:
             return
-        self.bios_editor.hide()
-        self.bios_form.hide()
-        self.bios_text.hide()
-        self.bios_editor_list.show()
+        ui["editor"].hide()
+        if not ui["groove"]:
+            self.bios_form.hide()
+        ui["editor_text"].hide()
+        ui["editor_list"].show()
         self._bios_kind = ""
-        if self.show_settings:
-            self.settings_list.setFocus()
+        if self.show_settings and ui["list"] is not None:
+            ui["list"].setFocus()
 
     def _shift_bios_page(self, delta):
         pages = self._bios_pages()
@@ -1683,12 +1693,12 @@ class MusicRoom(QMainWindow):
 
     def _settings_key(self, key):
         if key in (Qt.Key.Key_Escape, Qt.Key.Key_F7):
-            if self.bios_editor.isVisible():
+            if self._settings_ui()["editor"].isVisible():
                 self._close_bios_editor()
             else:
                 self.toggle_settings_page()
             return True
-        if self.bios_editor.isVisible():
+        if self._settings_ui()["editor"].isVisible():
             if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
                 return True
             return False
@@ -1716,11 +1726,14 @@ class MusicRoom(QMainWindow):
                 if key == Qt.Key.Key_Escape:
                     self._close_bios_editor()
                     return True
-            if obj is self.settings_list and not self.bios_editor.isVisible():
+            ui = self._settings_ui()
+            if obj in (self.settings_list, getattr(self, "groove_settings_list", None)) \
+                    and not ui["editor"].isVisible():
                 if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Escape, Qt.Key.Key_F7):
                     self._settings_key(key)
                     return True
-            if obj is self.bios_editor_list and key in (Qt.Key.Key_Escape, Qt.Key.Key_F7):
+            if obj in (self.bios_editor_list, getattr(self, "groove_editor_list", None)) \
+                    and key in (Qt.Key.Key_Escape, Qt.Key.Key_F7):
                 self._close_bios_editor()
                 return True
         return super().eventFilter(obj, event)
@@ -1742,6 +1755,8 @@ class MusicRoom(QMainWindow):
                 ("always_on_top", "Always on Top", yn(self.is_always_on_top)),
                 ("screensaver", "Allow Screensaver While Playing", yn(self.allow_screensaver)),
                 ("themes", "Themes", theme_name),
+                ("ui_style", "UI Style",
+                 "Classic" if self.ui_style != "groove" else f"Skin: {self.skin_name}"),
                 ("time_format", "Time Format", time_label),
             ]),
             ("Audio", [
@@ -1779,25 +1794,32 @@ class MusicRoom(QMainWindow):
         ]
 
     def update_settings_list(self):
-        if getattr(self, "bios_root", None) is None:
+        ui = self._settings_ui()
+        if ui["root"] is None:
             return
         pages = self._bios_pages()
         if self._bios_page < 0 or self._bios_page >= len(pages):
             self._bios_page = 0
         title, rows = pages[self._bios_page]
-        self.bios_page_label.setText(f"←  {title}  →     {self._bios_page + 1}/{len(pages)}")
-        row = self.settings_list.currentRow()
-        self.settings_list.clear()
+        if ui["page_label"] is not None:
+            ui["page_label"].setText(f"←  {title}  →     {self._bios_page + 1}/{len(pages)}")
+        else:
+            from UI import GrooveUI
+            GrooveUI.refresh_settings_tabs(self)
+        target = ui["list"]
+        row = target.currentRow()
+        target.clear()
         for sid, label, value in rows:
-            if value:
-                text = f"{label:<34} [{value}]"
+            if ui["groove"]:
+                item = QListWidgetItem(label)
+                item.setData(int(Qt.ItemDataRole.UserRole) + 1, str(value or ""))
             else:
-                text = label
-            item = QListWidgetItem(text)
+                text = f"{label:<34} [{value}]" if value else label
+                item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, sid)
-            self.settings_list.addItem(item)
-        if self.settings_list.count():
-            self.settings_list.setCurrentRow(max(0, min(row, self.settings_list.count() - 1)))
+            target.addItem(item)
+        if target.count():
+            target.setCurrentRow(max(0, min(row, target.count() - 1)))
 
     def on_setting_selected(self, item):
         sid = item.data(Qt.ItemDataRole.UserRole)
@@ -1821,6 +1843,8 @@ class MusicRoom(QMainWindow):
             self.update_settings_list()
         elif sid == "themes":
             self._open_theme_choices()
+        elif sid == "ui_style":
+            self._open_ui_style_choices()
         elif sid == "time_format":
             self._open_choice("Time Format", "time_format", [("MM:SS", TIME_FORMAT_MM_SS), ("MM:SS.CC", TIME_FORMAT_MM_SS_CC)], self.time_format)
         elif sid == "output":
@@ -1979,46 +2003,53 @@ class MusicRoom(QMainWindow):
         log("[Settings] Duration cache cleared", 20)
 
     def _open_choice(self, title, kind, rows, current):
+        ui = self._settings_ui()
         self._bios_kind = kind
-        self.bios_form.hide()
-        self.bios_text.hide()
-        self.bios_editor_list.show()
-        self.bios_editor_title.setText(title)
-        self.bios_editor_hint.setText("↑/↓ Move    Enter apply    Esc/F7 back")
-        self.bios_editor_list.clear()
+        if not ui["groove"]:
+            self.bios_form.hide()
+            self.bios_text.hide()
+        else:
+            ui["editor_text"].hide()
+        ui["editor_list"].show()
+        ui["editor_title"].setText(title)
+        ui["editor_hint"].setText("↑/↓ Move    Enter apply    Esc/F7 back")
+        ui["editor_list"].clear()
         selected = 0
         for i, (label, payload) in enumerate(rows):
             item = QListWidgetItem(str(label))
             item.setData(Qt.ItemDataRole.UserRole, payload)
-            self.bios_editor_list.addItem(item)
+            ui["editor_list"].addItem(item)
             if payload == current:
                 selected = i
-        self.bios_editor.show()
+        ui["editor"].show()
         self._place_bios_editor()
-        self.bios_editor_list.setCurrentRow(selected)
-        self.bios_editor_list.setFocus()
+        ui["editor_list"].setCurrentRow(selected)
+        ui["editor_list"].setFocus()
 
     def _open_theme_choices(self):
         rows = []
         for i, (name, _bg, _ac) in enumerate(self.all_themes()):
             tag = name if i < len(self.THEMES) else f"{name}  (custom)"
             rows.append((tag, f"pick:{i}"))
-        rows.append(("Add Colour...", "add"))
+        if self.ui_style != "groove":
+            rows.append(("Add Colour...", "add"))
         for i, t in enumerate(self.custom_themes or []):
             rows.append((f"Delete {t['name']}", f"del:{i}"))
         self._open_choice("Themes", "themes", rows, f"pick:{self.current_theme_index}")
 
     def _show_bios_text(self, title, text):
+        ui = self._settings_ui()
         self._bios_kind = "text"
-        self.bios_form.hide()
-        self.bios_editor_list.hide()
-        self.bios_text.show()
-        self.bios_editor_title.setText(title)
-        self.bios_editor_hint.setText("Esc/F7 back")
-        self.bios_text.setPlainText(text or "")
-        self.bios_editor.show()
+        if not ui["groove"]:
+            self.bios_form.hide()
+        ui["editor_list"].hide()
+        ui["editor_text"].show()
+        ui["editor_title"].setText(title)
+        ui["editor_hint"].setText("Esc/F7 back")
+        ui["editor_text"].setPlainText(text or "")
+        ui["editor"].show()
         self._place_bios_editor()
-        self.bios_text.setFocus()
+        ui["editor_text"].setFocus()
 
     def _set_theme_input_mode(self, mode):
         mode = "rgb" if mode == "rgb" else "hex"
@@ -2147,6 +2178,18 @@ class MusicRoom(QMainWindow):
     def _on_bios_choice(self, item):
         payload = item.data(Qt.ItemDataRole.UserRole)
         kind = self._bios_kind
+        if kind == "ui_style":
+            token = str(payload or "")
+            changed = False
+            if token == "classic":
+                changed = self.switch_ui_style("classic", keep_settings=True)
+            elif token.startswith("skin:"):
+                changed = self.switch_ui_style(
+                    "groove", token.split(":", 1)[1], keep_settings=True)
+            if not changed:
+                self._close_bios_editor()
+                self.update_settings_list()
+            return
         if kind == "themes":
             token = str(payload or "")
             if token == "add":
@@ -2781,6 +2824,82 @@ class MusicRoom(QMainWindow):
         if self.show_settings:
             self.update_settings_list()
 
+    def _available_skins(self):
+        try:
+            from UI import GrooveUI
+            return GrooveUI.list_skins()
+        except Exception:
+            return []
+
+    def _open_ui_style_choices(self):
+        rows = [("Classic", "classic")]
+        for name, _path in self._available_skins():
+            rows.append((name, f"skin:{name}"))
+        current = "classic" if self.ui_style != "groove" else f"skin:{self.skin_name}"
+        self._open_choice("UI Style", "ui_style", rows, current)
+
+
+    def switch_ui_style(self, new_style, new_skin=None, keep_settings=False):
+        """Apply a UI choice; returns True when the window is being reopened."""
+        new_skin = new_skin or self.skin_name
+        if new_style not in ("classic", "groove"):
+            return False
+        if new_style == "groove":
+            try:
+                from UI import GrooveUI
+                ok = GrooveUI.available(name=new_skin)
+            except Exception:
+                ok = False
+            if not ok:
+                self.track_status.setText(f"{new_skin}_UI.zip not found")
+                log(f"[UI] skin missing: {new_skin}", 30)
+                return False
+        if new_style == self.ui_style and new_skin == self.skin_name:
+            return False
+        self.ui_style = new_style
+        self.skin_name = new_skin
+        self._save_settings()
+        self._save_all_data()
+        geometry = self.geometry()
+        fullscreen = self.isFullScreen()
+        log(f"[UI] switching to {new_style} / {new_skin}: reopen window", 20)
+        QTimer.singleShot(
+            0, lambda: self._reopen_with_style(geometry, fullscreen, keep_settings))
+        return True
+
+    def cycle_ui_style(self):
+        """Cycle Classic -> every UI/*_UI.zip -> Classic."""
+        skins = [name for name, _path in self._available_skins()]
+        order = ["Classic"] + skins
+        current = "Classic" if self.ui_style != "groove" else self.skin_name
+        if current not in order:
+            current = "Classic"
+        nxt = order[(order.index(current) + 1) % len(order)]
+        if nxt == "Classic":
+            self.switch_ui_style("classic", self.skin_name)
+        else:
+            self.switch_ui_style("groove", nxt)
+
+    def toggle_ui_style(self):
+        self.cycle_ui_style()
+
+    def _reopen_with_style(self, geometry, fullscreen, open_settings=False):
+        import main as main_module
+        new = main_module.MusicRoom()
+        main_module._WINDOWS.append(new)
+        if geometry is not None and not fullscreen:
+            new.move(geometry.topLeft())
+        new.show()
+        QTimer.singleShot(0, new._apply_aero_blur)
+        if fullscreen:
+            QTimer.singleShot(0, new.set_fullscreen_mode)
+        if open_settings:
+            QTimer.singleShot(0, new.toggle_settings_page)
+        hub = getattr(main_module, "_HUB", None)
+        if hub is not None:
+            hub.win = new
+        self.close()
+
     def _set_keep_awake(self, playing: bool):
         # N = block screensaver while a track is playing (old behavior).
         if playing and not getattr(self, "allow_screensaver", False):
@@ -2788,10 +2907,34 @@ class MusicRoom(QMainWindow):
         else:
             prevent_sleep(False)
 
-    def toggle_always_on_top(self):
-        self.is_always_on_top = not self.is_always_on_top
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.is_always_on_top)
+    def _set_topmost(self, enabled: bool):
+        """Change WS_EX_TOPMOST without setWindowFlag (which hides/re-shows
+        the window and drops it behind everything on Windows)."""
+        self.is_always_on_top = bool(enabled)
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                HWND_TOPMOST = ctypes.c_void_p(-1)
+                HWND_NOTOPMOST = ctypes.c_void_p(-2)
+                SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+                user32 = ctypes.windll.user32
+                user32.SetWindowPos.argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                    ctypes.c_uint]
+                user32.SetWindowPos.restype = ctypes.c_bool
+                user32.SetWindowPos(
+                    ctypes.c_void_p(int(self.winId())),
+                    HWND_TOPMOST if enabled else HWND_NOTOPMOST,
+                    0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+                return
+            except Exception as exc:
+                log(f"[UI] topmost: {exc}", 30)
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(enabled))
         self.show()
+
+    def toggle_always_on_top(self):
+        self._set_topmost(not self.is_always_on_top)
         self._save_settings()
 
     def toggle_show_play_counts(self):
@@ -2801,6 +2944,26 @@ class MusicRoom(QMainWindow):
             self.show_most_played_list()
 
     def apply_theme(self):
+        if self.ui_style == "groove":
+            from UI import GrooveUI
+            c = self.accent_color
+            GrooveUI.apply_theme(self)
+            if hasattr(self, "text_eq"):
+                self.text_eq.set_accent_color(c)
+            if hasattr(self, "progress_text"):
+                self.progress_text.set_accent_color(c)
+            if hasattr(self, "volume_text"):
+                self.volume_text.set_accent_color(c)
+            if hasattr(self, "min_btn"):
+                for btn in (self.min_btn, self.close_btn):
+                    # the Groove stylesheet owns these; an inline colour here
+                    # would use the theme accent and vanish on light themes
+                    btn.setStyleSheet("")
+            if self.drag_frame is not None:
+                self.drag_frame.set_accent_color(c)
+            self.apply_background_image()
+            self._style_bios()
+            return
         bg = self.bg_color
         c = self.accent_color
         font_family = self.dos_font.family()
@@ -3022,6 +3185,10 @@ class MusicRoom(QMainWindow):
                 self.track_status.setText(f"Already in {list_id}")
 
     def toggle_left_visibility(self):
+        if self.ui_style == "groove":
+            from UI import GrooveUI
+            GrooveUI.toggle_nav(self)
+            return
         self.left_visible = not self.left_visible
         if self.left_visible:
             self.left_stack.setVisible(True)
@@ -3035,6 +3202,10 @@ class MusicRoom(QMainWindow):
             self.setFocus()
 
     def toggle_settings_page(self):
+        if self.ui_style == "groove":
+            from UI import GrooveUI
+            GrooveUI.toggle_settings(self)
+            return
         if self.show_settings:
             self._close_bios_editor()
             if getattr(self, "bios_root", None) is not None:
@@ -3102,6 +3273,15 @@ class MusicRoom(QMainWindow):
         self._save_settings()
 
     def cycle_window_mode(self):
+        if self.ui_style == "groove":
+            # Mini and Bar are classic-layout modes; groove keeps two sizes.
+            self.window_mode = 1 if self.window_mode == 0 else 0
+            if self.window_mode == 0:
+                self.set_normal_mode()
+            else:
+                self.set_fullscreen_mode()
+            self._save_settings()
+            return
         self.window_mode = (self.window_mode + 1) % 4
         if self.window_mode == 0:
             self.set_normal_mode()
@@ -3114,6 +3294,25 @@ class MusicRoom(QMainWindow):
         self._save_settings()
 
     def set_normal_mode(self):
+        if self.ui_style == "groove":
+            if self.isFullScreen():
+                self.showNormal()
+            skin = getattr(self, "groove_skin", None)
+            if skin is not None and getattr(skin, "resizable", False):
+                self.setMinimumSize(*getattr(skin, "min_size", (560, 420)))
+                self.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
+                self.resize(skin.width, skin.height)
+            elif skin is not None:
+                self.setFixedSize(skin.width, skin.height)
+            else:
+                self.setFixedSize(900, 600)
+            self.window_mode = 0
+            self.mini_keys_label.setVisible(False)
+            if hasattr(self, "groove_rail"):
+                self.groove_rail.setVisible(True)
+            self.file_list.setFocus()
+            self.update_now_playing_marker()
+            return
         if self.isFullScreen():
             self.showNormal()
         self.setFixedSize(900, 600)
@@ -3149,6 +3348,13 @@ class MusicRoom(QMainWindow):
         self.update_now_playing_marker()
 
     def set_fullscreen_mode(self):
+        if self.ui_style == "groove":
+            self.window_mode = 1
+            self.showFullScreen()
+            self.mini_keys_label.setVisible(False)
+            self.file_list.setFocus()
+            self.update_now_playing_marker()
+            return
         self.left_frame.setMinimumWidth(0)
         self.right_frame.setMaximumWidth(QWIDGETSIZE_MAX)
         self.left_frame.setVisible(True)
@@ -3180,6 +3386,8 @@ class MusicRoom(QMainWindow):
         self.update_now_playing_marker()
 
     def set_mini_mode(self):
+        if self.ui_style == "groove":
+            return
         if self.isFullScreen():
             self.showNormal()
         self.left_frame.setMinimumWidth(0)
@@ -3211,6 +3419,8 @@ class MusicRoom(QMainWindow):
         self.setFocus()
 
     def set_bar_mode(self):
+        if self.ui_style == "groove":
+            return
         if self.isFullScreen():
             self.showNormal()
         self.left_frame.setMinimumWidth(0)
@@ -4114,6 +4324,18 @@ class MusicRoom(QMainWindow):
             text = "[SKIP] " + text
         item = QListWidgetItem(text)
         item.setData(Qt.ItemDataRole.UserRole, track)
+        # Structured copy for the Groove tile delegate (no text parsing there).
+        if path.startswith("http"):
+            sub = "stream"
+        elif track.get("cue_path"):
+            sub = os.path.basename(os.path.dirname(track.get("cue_path") or ""))
+        else:
+            sub = os.path.basename(os.path.dirname(path))
+        item.setData(int(Qt.ItemDataRole.UserRole) + 1, {
+            "path": path,
+            "title": display,
+            "sub": sub or "",
+        })
         return item
 
     def update_now_playing_marker(self):
@@ -4588,6 +4810,15 @@ class MusicRoom(QMainWindow):
 
 
     def update_ui(self):
+        if self.ui_style == "groove" and hasattr(self, "groove_title"):
+            try:
+                from UI import GrooveUI
+                title = GrooveUI._view_title(self)
+                if title != self.groove_title.text():
+                    self.groove_title.setText(title)
+                GrooveUI.sync(self)
+            except Exception:
+                pass
         curr_ms = 0
         total_ms = -1
         pos = 0.0
@@ -4786,10 +5017,12 @@ if __name__ == "__main__":
             log("[IPC] handed off to the open window", 20)
             sys.exit(0)
         hub = _IpcHub()
+        _set_hub(hub)
         icon_path = resource_path("FPT.ico")
         if os.path.exists(icon_path):
             app.setWindowIcon(QIcon(icon_path))
         win = MusicRoom()
+        _WINDOWS.append(win)
         hub.win = win
         win.show()
         QTimer.singleShot(50, win._apply_aero_blur)
@@ -4804,6 +5037,8 @@ if __name__ == "__main__":
         print(f"\n程序崩潰: {e}")
         print(traceback.format_exc())
         sys.exit(1)
+
+
 
 
 

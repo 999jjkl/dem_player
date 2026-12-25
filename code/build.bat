@@ -59,6 +59,12 @@ for %%F in (
     )
 )
 
+if not exist "%OUT%\UI" mkdir "%OUT%\UI"
+for %%F in ("UI\*_UI.zip") do (
+    copy /Y "%%~F" "%OUT%\UI\%%~nxF" >nul
+    echo   + UI\%%~nxF
+)
+
 if exist "mml\compiler\PMDDotNETConsole.exe" (
     xcopy /E /I /Y "mml" "%OUT%\mml" >nul
     echo   + mml\
